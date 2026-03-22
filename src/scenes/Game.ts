@@ -942,7 +942,10 @@ export default class Game extends Phaser.Scene {
 
                     // Right decline: peak → ground (disconnected landing)
                     // SMOOTH EXIT: sin easing so it rounds out at the flat bottom
-                    const rightStartX = peakX + triBaseW;
+                    const triLaunchGap = 150;
+                    const triLandingDrop = 90;
+                    const rightStartX = peakX + triLaunchGap;
+                    const rightStartY = peakY + triLandingDrop;
                     const rightSteps = 50;
                     for (let i = 0; i < rightSteps; i++) {
                         const t1 = i / rightSteps;
@@ -950,13 +953,13 @@ export default class Game extends Phaser.Scene {
                         const ease1 = Math.sin(t1 * Math.PI / 2);
                         const ease2 = Math.sin(t2 * Math.PI / 2);
                         this.createStaticLine(
-                            { x: peakX + t1 * triBaseW, y: peakY + (p1.y - peakY) * ease1 },
-                            { x: peakX + t2 * triBaseW, y: peakY + (p1.y - peakY) * ease2 }
+                            { x: rightStartX + t1 * triBaseW, y: rightStartY + (p1.y - rightStartY) * ease1 },
+                            { x: rightStartX + t2 * triBaseW, y: rightStartY + (p1.y - rightStartY) * ease2 }
                         );
                     }
 
                     // Update lastTerrainPoint to the bottom of the right side
-                    const triEndX = rightStartX;
+                    const triEndX = rightStartX + triBaseW;
                     this.updateLastChunkEndSlope([new Phaser.Math.Vector2(triEndX - 20, p1.y), new Phaser.Math.Vector2(triEndX, p1.y)]);
                     this.lastTerrainPoint = { x: triEndX, y: p1.y };
                     splinesData.length = 0;
@@ -1664,6 +1667,17 @@ export default class Game extends Phaser.Scene {
         };
     }
 
+    private getSteepestUphillAngle(...angles: number[]): number {
+        let steepest = 0;
+
+        for (const angle of angles) {
+            if (!Number.isFinite(angle)) continue;
+            if (angle < steepest) steepest = angle;
+        }
+
+        return steepest;
+    }
+
     private getIdealKinematicTarget(x: number, angle: number): number {
         const backWorld = this.rotateLocal(this.backWheelLocal, angle);
         const frontWorld = this.rotateLocal(this.frontWheelLocal, angle);
@@ -2340,13 +2354,16 @@ export default class Game extends Phaser.Scene {
                 const preSurf = this.getTerrainSurfaceAt(this.kinX);
                 const slopeAngle = preSurf ? preSurf.angle : 0;
                 // sin < 0 = tırmanış, sin > 0 = iniş
-                const uphillFactor = Math.max(0, -Math.sin(slopeAngle));   // 0..1
+                const climbProbeDistance = Math.max(18, Math.abs(this.frontWheelLocal.x) * 0.55);
+                const climbProbeSurf = this.getTerrainSurfaceAt(this.kinX + climbProbeDistance);
+                const uphillDriveAngle = this.getSteepestUphillAngle(
+                    slopeAngle,
+                    climbProbeSurf ? climbProbeSurf.angle : 0
+                );
+                const uphillFactor = Math.max(0, -Math.sin(uphillDriveAngle));   // 0..1
                 const downhillFactor = Math.max(0, Math.sin(slopeAngle));  // 0..1
-                const uphillNorm = Phaser.Math.Clamp((uphillFactor - 0.18) / 0.55, 0, 1);
-                const climbAssistActive = this.isAccelerating && uphillFactor > 0.18;
-
-                // Önceki eğim açısını kaydet
-                const oldAngle = this.kinAngle;
+                const uphillNorm = Phaser.Math.Clamp((uphillFactor - 0.14) / 0.58, 0, 1);
+                const climbAssistActive = this.isAccelerating && uphillFactor > 0.14;
 
                 if (this.isAccelerating) {
                     // Her yerde tutarlı ivme — engebeli/düz ayrımı yok
@@ -2374,17 +2391,25 @@ export default class Game extends Phaser.Scene {
                 this.kinVelX = Math.max(0, this.kinVelX);
 
                 // Dikey rampalarda bile çok hafif bir x ilerlemesi garanti edilir.
-                const driveAngle = climbAssistActive ? slopeAngle : this.kinAngle;
-                const minDriveCos = climbAssistActive ? Phaser.Math.Linear(0.58, 0.76, uphillNorm) : 0.35;
+                const driveAngle = climbAssistActive ? uphillDriveAngle : this.kinAngle;
+                const minDriveCos = climbAssistActive ? Phaser.Math.Linear(0.62, 0.82, uphillNorm) : 0.35;
                 const cosA = Math.max(minDriveCos, Math.cos(driveAngle));
+                const minClimbAdvance = climbAssistActive ? Phaser.Math.Linear(1.6, 2.8, uphillNorm) * dt : 0;
 
                 // Kaydedilecek eski konum
                 const oldY = this.kinY;
 
-                this.kinX += cosA * this.kinVelX * dt;
+                this.kinX += Math.max(cosA * this.kinVelX * dt, minClimbAdvance);
 
                 const centerSurf = this.getTerrainSurfaceAt(this.kinX);
                 if (centerSurf) {
+                    const frontProbeDistance = Math.max(22, Math.abs(this.frontWheelLocal.x) * 0.7);
+                    const frontProbeSurf = this.getTerrainSurfaceAt(this.kinX + frontProbeDistance);
+                    const steepUphillAngle = this.getSteepestUphillAngle(
+                        slopeAngle,
+                        centerSurf.angle,
+                        frontProbeSurf ? frontProbeSurf.angle : 0
+                    );
                     // Tekerleklerin tabanına dayalı kusursuz Y pozisyonu
                     const groundTargetY = this.getIdealKinematicTarget(this.kinX, centerSurf.angle);
 
@@ -2404,12 +2429,18 @@ export default class Game extends Phaser.Scene {
                     // bike'ın kendi açısı (kinAngle) gecikmeli kalsa bile dik geçişlerde havaya kalkmaz.
                     const terrainDropAllowance = Math.max(0, Math.sin(slopeAngle)) * this.kinVelX * 0.65;
                     const launchGap = 4 + Math.max(0, (this.kinVelX - 10) * 0.35) + terrainDropAllowance;
-                    const shouldStickToSteepClimb = climbAssistActive && centerSurf.angle < -0.08 && groundTargetY <= oldY + 56;
+                    const climbSnapAllowance = climbAssistActive
+                        ? Phaser.Math.Linear(56, 132, uphillNorm) + Math.max(0, 7 - this.kinVelX) * 5
+                        : 56;
+                    const shouldStickToSteepClimb =
+                        climbAssistActive &&
+                        steepUphillAngle < -0.08 &&
+                        groundTargetY <= oldY + climbSnapAllowance;
 
                     // Dik tırmanış guard: yokuşa girerken yanlış air-launch önle.
                     // Terrain dik yukarı bakıyorsa (sin < -0.25 ≈ 14°+) asla launch tetikleme —
                     // tepe tespiti (isCrestingHill) zaten doğru noktada fırlatır.
-                    const isOnSteepUphill = centerSurf.angle < -0.18;
+                    const isOnSteepUphill = steepUphillAngle < -0.12;
 
                     // Eğer yer fiziksel menzilden (+launchGap) aşağıda kalıyorsa veya yokuş ucundan fırlıyorsak...
                     if (!shouldStickToSteepClimb && !isOnSteepUphill && ((groundTargetY > oldY + expectedVy * dt + launchGap && this.kinVelX > 7) || isCrestingHill)) {
