@@ -87,6 +87,17 @@ export default class Game extends Phaser.Scene {
     private readonly cameraBaseY: number = 500;
     private readonly cameraHeightRange: number = 700;
     private readonly cameraHighAltitudeDownOffset: number = 230;
+    // Smoothed camera scroll — lerped toward target each frame to avoid snapping
+    private camSmoothX: number = 0;
+    private camSmoothY: number = 0;
+    private camInitialized: boolean = false;
+    // Visual-only transform for the sprite — lerped independently from physics body.
+    // kinAngle / kinY snap for physics correctness; visualAngle / visualY smooth the mesh.
+    private visualAngle: number = 0;
+    private visualY: number = 0;
+    private visualInitialized: boolean = false;
+    // Current dt stored so helper methods can access it without changing signatures
+    private currentDt: number = 1;
     private lastTerrainGenTime: number = 0;
     // Kinematic motor state
     private kinX: number = 200;
@@ -197,6 +208,11 @@ export default class Game extends Phaser.Scene {
         this.kinVelY = 0;
         this.kinAngularVel = 0;
         this.kinOnGround = false;
+        this.camInitialized = false;
+        this.visualAngle = 0;
+        this.visualY = 0;
+        this.visualInitialized = false;
+        this.currentDt = 1;
         this.lastGroundVelX = this.kinVelX;
         this.lastGroundVelY = 0;
 
@@ -520,7 +536,8 @@ export default class Game extends Phaser.Scene {
             fontStyle: 'bold',
             color: '#ffffff',
             stroke: '#000000',
-            strokeThickness: 8
+            strokeThickness: 8,
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(100);
 
         this.distanceText = this.add.text(cx, 98, '0m', {
@@ -528,6 +545,7 @@ export default class Game extends Phaser.Scene {
             fontFamily: 'Orbitron, Arial, sans-serif',
             color: 'rgba(255,255,255,0.55)',
             stroke: '#000000',
+            resolution: window.devicePixelRatio,
             strokeThickness: 4
         }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(100);
 
@@ -540,6 +558,7 @@ export default class Game extends Phaser.Scene {
             color: '#ffffff',
             stroke: '#000000',
             strokeThickness: 4,
+            resolution: window.devicePixelRatio,
         }).setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(101);
 
         this.createTutorialOverlay();
@@ -554,9 +573,12 @@ export default class Game extends Phaser.Scene {
         this.events.on(Phaser.Scenes.Events.RESUME, this.onSceneResume, this);
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.onSceneShutdown, this);
         if (this.mode === "tutorial") {
+            const isMobile = window.matchMedia('(pointer: coarse)').matches;
             this.showTutorialPrompt(
                 "Hold To Ride",
-                "Hold the screen or press Space to accelerate. Ride forward and get comfortable with the bike."
+                isMobile
+                    ? "Hold anywhere on the screen to accelerate. Ride forward and get comfortable with the bike."
+                    : "Hold the screen or press Space to accelerate. Ride forward and get comfortable with the bike."
             );
         }
 
@@ -579,37 +601,45 @@ export default class Game extends Phaser.Scene {
     }
 
     private createTutorialOverlay() {
+        const isMobile = window.matchMedia('(pointer: coarse)').matches;
+        const wrapW = Math.min(this.scale.width * 0.78, 520);
+
+        // Background height is a placeholder — resized dynamically in showTutorialPrompt
         this.tutorialOverlayBg = this.add.rectangle(
             this.scale.width / 2,
             this.scale.height / 2,
             Math.min(this.scale.width * 0.88, 640),
-            Math.min(this.scale.height * 0.36, 260),
+            200,
             0x02040b,
             0.88
         ).setScrollFactor(0).setDepth(220).setVisible(false);
         this.tutorialOverlayBg.setStrokeStyle(2, 0xffffff, 0.18);
 
-        this.tutorialOverlayTitle = this.add.text(this.scale.width / 2, this.scale.height / 2 - 62, "", {
-            fontSize: "28px",
+        this.tutorialOverlayTitle = this.add.text(this.scale.width / 2, this.scale.height / 2, "", {
+            fontSize: isMobile ? "20px" : "28px",
             fontFamily: "Orbitron, Arial Black, sans-serif",
             fontStyle: "bold",
             color: "#ffffff",
-            align: "center"
+            align: "center",
+            wordWrap: { width: wrapW },
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5).setScrollFactor(0).setDepth(221).setVisible(false);
 
-        this.tutorialOverlayBody = this.add.text(this.scale.width / 2, this.scale.height / 2 - 8, "", {
-            fontSize: "18px",
+        this.tutorialOverlayBody = this.add.text(this.scale.width / 2, this.scale.height / 2, "", {
+            fontSize: isMobile ? "13px" : "18px",
             fontFamily: "Orbitron, Arial, sans-serif",
             color: "rgba(255,255,255,0.82)",
             align: "center",
-            wordWrap: { width: Math.min(this.scale.width * 0.7, 520) }
+            wordWrap: { width: wrapW },
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5).setScrollFactor(0).setDepth(221).setVisible(false);
 
-        this.tutorialOverlayHint = this.add.text(this.scale.width / 2, this.scale.height / 2 + 74, "Tap to continue", {
-            fontSize: "14px",
+        this.tutorialOverlayHint = this.add.text(this.scale.width / 2, this.scale.height / 2, "Tap to continue", {
+            fontSize: isMobile ? "11px" : "14px",
             fontFamily: "Orbitron, Arial, sans-serif",
             color: "rgba(255,255,255,0.56)",
-            align: "center"
+            align: "center",
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5).setScrollFactor(0).setDepth(221).setVisible(false);
     }
 
@@ -619,13 +649,32 @@ export default class Game extends Phaser.Scene {
         this.isAccelerating = false;
         this.audio.stopEngine();
         this.matter.world.pause();
+
+        // Set text first so Phaser can measure rendered heights
         this.tutorialOverlayTitle.setText(title).setVisible(true);
         this.tutorialOverlayBody.setText(body).setVisible(true);
         this.tutorialOverlayHint.setVisible(true);
-        this.tutorialOverlayBg.setPosition(this.scale.width / 2, this.scale.height / 2).setVisible(true);
-        this.tutorialOverlayTitle.setPosition(this.scale.width / 2, this.scale.height / 2 - 62);
-        this.tutorialOverlayBody.setPosition(this.scale.width / 2, this.scale.height / 2 - 8);
-        this.tutorialOverlayHint.setPosition(this.scale.width / 2, this.scale.height / 2 + 74);
+
+        // Dynamic layout — stack title → body → hint with a fixed gap so they
+        // never overlap regardless of font size, line count or screen height.
+        const cx  = this.scale.width / 2;
+        const cy  = this.scale.height / 2;
+        const gap = 14;
+        const titleH = this.tutorialOverlayTitle.height;
+        const bodyH  = this.tutorialOverlayBody.height;
+        const hintH  = this.tutorialOverlayHint.height;
+        const totalH = titleH + gap + bodyH + gap + hintH;
+        const startY = cy - totalH / 2;
+
+        this.tutorialOverlayTitle.setPosition(cx, startY + titleH / 2);
+        this.tutorialOverlayBody.setPosition(cx,  startY + titleH + gap + bodyH / 2);
+        this.tutorialOverlayHint.setPosition(cx,  startY + titleH + gap + bodyH + gap + hintH / 2);
+
+        // Resize the background card to snugly wrap all content
+        const bgPad = 28;
+        const bgH = Math.min(totalH + bgPad * 2, this.scale.height * 0.88);
+        const bgW = Math.min(this.scale.width * 0.88, 640);
+        this.tutorialOverlayBg.setSize(bgW, bgH).setPosition(cx, cy).setVisible(true);
     }
 
     private dismissTutorialPrompt() {
@@ -658,9 +707,12 @@ export default class Game extends Phaser.Scene {
         if (!this.tutorialFlipWindowShown && !this.kinOnGround && this.airTime > this.tutorialFlipPromptAirMs) {
             this.tutorialFlipWindowShown = true;
             this.tutorialStep = 2;
+            const isMobile = window.matchMedia('(pointer: coarse)').matches;
             this.showTutorialPrompt(
                 "Do A Flip",
-                "When you tap again after this prompt, hold the screen or Space in the air to spin. Land the flip cleanly to finish the tutorial."
+                isMobile
+                    ? "When you tap again, hold the screen while airborne to spin. Land the flip cleanly to finish the tutorial."
+                    : "When you tap again after this prompt, hold the screen or Space in the air to spin. Land the flip cleanly to finish the tutorial."
             );
             return;
         }
@@ -1725,6 +1777,7 @@ export default class Game extends Phaser.Scene {
             color: textColor,
             stroke: strokeColor,
             strokeThickness: 6,
+            resolution: window.devicePixelRatio,
         }).setOrigin(0.5).setDepth(90).setScale(0.2);
 
         // Phase 1: pop-in (scale up)
@@ -1771,12 +1824,23 @@ export default class Game extends Phaser.Scene {
         const backDelta = backBottomY - backSurf.y;
         const frontDelta = frontBottomY - frontSurf.y;
 
-        const backOnTop = backDelta >= -this.landingContactAbove && backDelta <= this.landingContactBelow;
+        const backOnTop  = backDelta  >= -this.landingContactAbove && backDelta  <= this.landingContactBelow;
         const frontOnTop = frontDelta >= -this.landingContactAbove && frontDelta <= this.landingContactBelow;
-        // Dik yokuşlarda 0° açılı bike için iki tekerlek aynı anda temas edemez —
-        // 60° eğimde 70px tekerlek mesafesinde terrain yüksek farkı ~121px olur.
-        // En az bir tekerlek yüzeydeyse ve merkez yeterince yakınsa reattach tetikle.
-        if (!backOnTop && !frontOnTop) return false;
+        // İki tekerde aynı anda zemine değmesi gerekir (her ikisi de temas bölgesinde olmalı).
+        // Dönerek inen bir motorda tekerlekler arasındaki düşey fark 35-50px'e çıkabilir,
+        // bu yüzden "her iki tekerlek temas bölgesi" için daha geniş ±50px tolerans kullanıyoruz.
+        const dualContactAbove = 50; // tek tekerlek kontrolünden (28px) daha geniş
+        const dualContactBelow = this.landingContactBelow;
+        const backInDual  = backDelta  >= -dualContactAbove && backDelta  <= dualContactBelow;
+        const frontInDual = frontDelta >= -dualContactAbove && frontDelta <= dualContactBelow;
+        // Dik yokuşlarda (sin > 0.42, ~25°+) tek tekerlek temas yeterli;
+        // düz/hafif eğimde her ikisi de temas bölgesinde olmalı.
+        const isSteepTerrain = Math.abs(Math.sin(centerSurf.angle)) > 0.42;
+        if (isSteepTerrain) {
+            if (!backOnTop && !frontOnTop) return false;
+        } else {
+            if (!backInDual || !frontInDual) return false;
+        }
         const centerDelta = body.position.y - centerSurf.y;
         const centerNearGround = centerDelta >= -(this.landingContactAbove + 40) && centerDelta <= (this.landingContactBelow + 40);
         if (!centerNearGround) return false;
@@ -1822,10 +1886,11 @@ export default class Game extends Phaser.Scene {
         const airSpeed = Math.hypot(body.velocity.x, body.velocity.y);
 
         this.kinX = body.position.x;
-        // Yere indiği anda ideal yüksekliğe LERP OLMADAN, DİREKT olarak sabitler.
+        // Physics Y: ideal yüksekliğe anında snap (launch detection için gerekli).
+        // Görsel yumuşatma visualY lerp ile drawNeonGraphics'te ayrıca yapılır.
         this.kinY = this.getIdealKinematicTarget(body.position.x, landingAngle);
 
-        // Zemin açısına %100 oturmasını sağla, havada kalınca hafif pürüzlü görünmesini önlemek için
+        // Zemin açısına otur; visual rotation zaten visualAngle lerp ile yumuşatılacak.
         this.kinAngle = landingAngle;
 
         // Penetration kontrolü ile son doğrulamayı yap
@@ -1996,8 +2061,28 @@ export default class Game extends Phaser.Scene {
 
         // --- Draw Player as motorcycle sprite ---
         if (parts[1]) {
-            this.motorcycleSprite.setPosition(parts[1].position.x, parts[1].position.y - 19);
-            this.motorcycleSprite.setRotation(this.player.rotation);
+            const targetX = parts[1].position.x;
+            const targetY = parts[1].position.y - 19;
+
+            // visualY: sprite Y'sini fizik Y'sinden bağımsız lerp'le, iniş sertliğini yumuşat.
+            // Havada çok hızlı takip (0.95), zeminde iniş sonrası yavaş settle (0.38).
+            if (!this.visualInitialized) {
+                this.visualY = targetY;
+                this.visualInitialized = true;
+            } else {
+                const yRate = this.kinOnGround ? 0.38 : 0.95;
+                const yLerp = 1 - Math.pow(1 - yRate, this.currentDt);
+                this.visualY += (targetY - this.visualY) * yLerp;
+            }
+
+            this.motorcycleSprite.setPosition(targetX, this.visualY);
+
+            // visualAngle: rotasyonu lerp'le, ani açı snap'lerini gizle.
+            const targetRot = this.player.rotation;
+            const diff = Phaser.Math.Angle.Wrap(targetRot - this.visualAngle);
+            const rotLerp = 1 - Math.pow(1 - (this.kinOnGround ? 0.45 : 0.88), this.currentDt);
+            this.visualAngle += diff * rotLerp;
+            this.motorcycleSprite.setRotation(this.visualAngle);
         }
 
         // --- Ghost clone trail ---
@@ -2218,7 +2303,11 @@ export default class Game extends Phaser.Scene {
 
     update(time: number, delta: number) {
 
-        const dt = Phaser.Math.Clamp(delta / 16.6667, 0, 4);
+        // Normalize to 60 fps units. Cap at 2 (= 30 fps) so a slow frame never
+        // causes the bike to jump more than two steps forward — below 30 fps the
+        // simulation slows down gracefully instead of teleporting.
+        const dt = Phaser.Math.Clamp(delta / 16.6667, 0, 2);
+        this.currentDt = dt;
 
         // --- Background color transition ---
         if (this.bgColorLerpT < 1) {
@@ -2383,8 +2472,7 @@ export default class Game extends Phaser.Scene {
                         this.leaveGroundIntoAir(b);
                         this.syncKinematicFromBody(b);
                     } else {
-                        // Tamamen Zemin Takibi: Yükseklik yumuşatması (Lerp) Y ekseninde tekerlerin yere girmesine sebep oluyordu.
-                        // Artık Yükseklik (Y) hedef zemine anında kilitleniyor (Snap).
+                        // Zemin Takibi: Y fizik konumu anında snap — görsel yumuşatma visualY ile yapılır.
                         this.kinY = groundTargetY;
 
                         // Sadece açıyı yumuşat (Lerp) ki araba tekliyormuş gibi gözükmesin. Y yüksekliği kesin kalır.
@@ -2394,7 +2482,9 @@ export default class Game extends Phaser.Scene {
                         const angleDiff = Phaser.Math.Angle.Wrap(centerSurf.angle - this.kinAngle);
                         this.kinAngle += angleDiff * angLerpDt;
                         if (climbAssistActive && centerSurf.angle < -0.12) {
-                            this.kinAngle = Phaser.Math.Linear(this.kinAngle, centerSurf.angle, Phaser.Math.Linear(0.45, 0.72, uphillNorm));
+                            const climbSnapLerp = Phaser.Math.Linear(0.45, 0.72, uphillNorm);
+                            const climbSnapLerpDt = 1 - Math.pow(1 - climbSnapLerp, dt);
+                            this.kinAngle = Phaser.Math.Linear(this.kinAngle, centerSurf.angle, climbSnapLerpDt);
                         }
 
                         // Son bir güvenlik olarak açılandırmadan ötürü tekerlek zemine giriyorsa kesin düzelt.
@@ -2688,13 +2778,15 @@ export default class Game extends Phaser.Scene {
             fontStyle: 'bold',
             fontSize: '36px',
             color: '#ffffff',
-            shadow: { offsetX: 0, offsetY: 0, color: '#ffffff', blur: 14, fill: false }
+            shadow: { offsetX: 0, offsetY: 0, color: '#ffffff', blur: 14, fill: false },
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5).setScrollFactor(0).setDepth(200).setAlpha(0);
 
         const scoreLbl = this.add.text(cx, cy + 6, 'S C O R E', {
             fontFamily: 'Orbitron, Arial, sans-serif',
             fontSize: '11px',
             color: 'rgba(255,255,255,0.5)',
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5).setScrollFactor(0).setDepth(200).setAlpha(0);
 
         const scoreNum = this.add.text(cx, cy + 65, `${finalScore}`, {
@@ -2702,7 +2794,8 @@ export default class Game extends Phaser.Scene {
             fontStyle: 'bold',
             fontSize: '78px',
             color: '#ffffff',
-            shadow: { offsetX: 0, offsetY: 0, color: '#ffffff', blur: 18, fill: false }
+            shadow: { offsetX: 0, offsetY: 0, color: '#ffffff', blur: 18, fill: false },
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5).setScrollFactor(0).setDepth(200).setAlpha(0);
 
         // Score submitted — no local best label needed (platform handles leaderboard)
@@ -2710,6 +2803,7 @@ export default class Game extends Phaser.Scene {
             fontFamily: 'Orbitron, Arial, sans-serif',
             fontSize: '13px',
             color: 'rgba(255,255,255,0)',
+            resolution: window.devicePixelRatio
         }).setOrigin(0.5).setScrollFactor(0).setDepth(200).setAlpha(0);
 
         this.cameras.main.ignore([titleTxt, scoreLbl, scoreNum, pbLabel]);
@@ -2746,6 +2840,7 @@ export default class Game extends Phaser.Scene {
             color: '#ffee22',
             stroke: '#aa6600',
             strokeThickness: 5,
+            resolution: window.devicePixelRatio,
         }).setOrigin(0.5).setDepth(92).setScale(0.15);
 
         this.tweens.add({
@@ -2916,7 +3011,23 @@ export default class Game extends Phaser.Scene {
 
         const visW = this.scale.width / cam.zoom;
         const visH = this.scale.height / cam.zoom;
-        cam.scrollX = playerX - visW * 0.20;
-        cam.scrollY = playerY - visH * 0.35 + downBias;
+        const targetScrollX = playerX - visW * 0.20;
+        const targetScrollY = playerY - visH * 0.35 + downBias;
+
+        if (!this.camInitialized) {
+            this.camSmoothX = targetScrollX;
+            this.camSmoothY = targetScrollY;
+            this.camInitialized = true;
+        } else {
+            // Horizontal: slightly looser so the bike can lead ahead
+            const lerpX = 1 - Math.pow(1 - 0.20, this.currentDt);
+            // Vertical: tighter when on ground, looser in air
+            const vBase = this.kinOnGround ? 0.18 : 0.10;
+            const lerpY = 1 - Math.pow(1 - vBase, this.currentDt);
+            this.camSmoothX += (targetScrollX - this.camSmoothX) * lerpX;
+            this.camSmoothY += (targetScrollY - this.camSmoothY) * lerpY;
+        }
+        cam.scrollX = this.camSmoothX;
+        cam.scrollY = this.camSmoothY;
     }
 }

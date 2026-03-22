@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no, maximum-scale=1.0" />
     <!-- Fonts for the Neon Rider Theme -->
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
@@ -15,6 +15,8 @@
     box-sizing: border-box;
     margin: 0;
     padding: 0;
+    /* Remove blue flash on tap (iOS/Android) */
+    -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -24,7 +26,15 @@ body {
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
     color: #ffffff;
+    /* Crisp text rendering on iOS */
+    -webkit-font-smoothing: antialiased;
+    /* Prevent auto-zoom on input focus and orientation change */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    /* Prevent iOS bounce scroll */
+    overscroll-behavior: none;
 }
 
 /* --- THEME GEOMETRY --- */
@@ -58,9 +68,10 @@ body {
 }
 
 #app {
-    position: relative;
-    width: 100vw;
-    height: 100vh;
+    /* position:fixed + inset:0 fills the true visual viewport on mobile
+       (100vw causes horizontal overflow on Android; 100vh ignores the browser toolbar) */
+    position: fixed;
+    inset: 0;
     overflow: hidden;
     z-index: 1;
 }
@@ -167,9 +178,13 @@ body::after {
 /* ── MOTORCYCLE IMAGE ─────────────────── */
 .moto-area {
     position: absolute;
-    top: 60%;
+    /* Anchor the BOTTOM of this container to the glow-line (top: 60% = bottom: 40%).
+       This works at every image size — no height-percentage arithmetic needed.
+       The old formula  translate(-50%, calc(-85% - 13px))  only worked at one fixed
+       height; on mobile the smaller image made the tires float above the road. */
+    bottom: 40%;
     left: 50%;
-    transform: translate(-50%, calc(-85% - 13px));
+    transform: translateX(-50%);
     z-index: 5;
 }
 
@@ -328,13 +343,27 @@ body::after {
     100% { transform: translateX(120%); }
 }
 
+/* ── TOUCH INTERACTION ────────────────── */
+/* Removes the 300ms tap delay on Android Chrome and older iOS browsers.
+   Only applied to elements that need tapping — not the game canvas. */
+button,
+.play-button,
+.secondary-menu-btn,
+.moto-select-btn,
+.skin-row,
+.toggle-track,
+.settings-close-btn,
+#settings-btn {
+    touch-action: manipulation;
+}
+
 /* ── UTILITY ──────────────────────────── */
 .hidden { display: none !important; }
 
 /* ── SETTINGS GEAR BUTTON ─────────────── */
 #settings-btn {
     position: fixed;
-    top: 2rem;
+    top: 45px;
     right: 2rem;
     color: #38bdf8;
     text-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
@@ -376,6 +405,9 @@ body::after {
     transform: translate(-50%, -50%) scale(0.92);
     z-index: 101;
     width: min(340px, 88vw);
+    max-height: 85vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: #16161e;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 16px;
@@ -531,6 +563,9 @@ body::after {
     transform: translate(-50%, -50%) scale(0.92);
     z-index: 101;
     width: min(320px, 88vw);
+    max-height: 85vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: #16161e;
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 16px;
@@ -548,7 +583,16 @@ body::after {
     transform: translate(-50%, -50%) scale(1);
 }
 
-.skin-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.skin-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 4px;
+    max-height: 50vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
 
 .skin-row {
     display: flex;
@@ -569,7 +613,6 @@ body::after {
     width: 64px;
     height: 32px;
     object-fit: contain;
-    image-rendering: pixelated;
     flex-shrink: 0;
     opacity: 0.65;
 }
@@ -599,34 +642,102 @@ body::after {
 .skin-row.selected .skin-row-check { background: #ffffff; border-color: #ffffff; }
 
 /* ── MOBILE RESPONSIVENESS ───────────── */
-@media screen and (max-width: 768px) {
-    .game-title       { font-size: clamp(2rem, 8vw, 3rem); }
-    .score-container  { margin-top: clamp(2vh, 4vh, 6vh); }
-    .moto-hero        { width: clamp(120px, 40vw, 180px); }
-    .moto-area        { top: 52%; }
-    .bottom-area      { padding-bottom: 16px; gap: 8px; }
-    .play-button      { width: 85vw; margin-bottom: 1.5vh; padding: 2px; }
-    .play-button-inner{ padding: 0.6rem 1rem; }
-    .secondary-menu-btn { width: 85vw; padding: 10px 16px; font-size: 13px; }
-    .moto-select-btn { width: min(75vw, 300px); padding: 8px 16px; font-size: 11px; }
-    .play-button span { font-size: clamp(1.4rem, 6vw, 2.2rem); }
-    #settings-btn     { top: 12px; right: 12px; }
-    #settings-btn .material-symbols-outlined { font-size: 1.8rem; }
-    #settings-modal, #skin-modal { width: 94vw; padding: 16px 12px 12px; }
-    .settings-title   { font-size: 12px; margin-bottom: 12px; }
-    .settings-label   { font-size: 10px; }
+@media (pointer: coarse) {
+    /* Safe area: mobilde üstten min 120px (platform overlay) +
+       iOS notch/Dynamic Island: env(safe-area-inset-top) ekle.
+       max() ile her ikisini de garanti altına al. */
+    #settings-btn {
+        top: max(130px, calc(env(safe-area-inset-top, 0px) + 110px));
+        right: max(14px, calc(env(safe-area-inset-right, 0px) + 14px));
+        padding: 0.4rem;
+        /* Minimum 44×44px touch target */
+        min-width: 44px;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    #settings-btn .material-symbols-outlined { font-size: 2rem; }
+
+    /* Başlık + skor: safe-area-inset-top'u dahil et */
+    .score-container {
+        margin-top: max(140px, calc(env(safe-area-inset-top, 0px) + 120px));
+    }
+    .game-title { font-size: clamp(1.8rem, 7vw, 2.6rem); }
+
+    /* Moto görseli küçültülür — konum base'deki bottom: 40%'dan devralınır */
+    .moto-hero { width: clamp(100px, 38vw, 170px); }
+
+    /* Alt butonlar tam genişlik ve küçük padding */
+    .bottom-area {
+        width: 92vw;
+        gap: 10px;
+        /* Home indicator için safe-area-inset-bottom */
+        padding-bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+    }
+    .play-button {
+        width: 92vw;
+        max-width: 380px;
+        padding: 3px;
+    }
+    .play-button-inner { padding: 0.65rem 1rem; }
+    .play-button span  { font-size: clamp(1.3rem, 6vw, 2rem); }
+
+    .secondary-menu-btn {
+        width: 92vw;
+        max-width: 380px;
+        padding: 11px 16px;
+        font-size: clamp(11px, 3.2vw, 14px);
+        letter-spacing: 0.18em;
+    }
+    .moto-select-btn {
+        width: 92vw;
+        max-width: 380px;
+        padding: 9px 16px;
+        font-size: clamp(9px, 2.8vw, 12px);
+        letter-spacing: 0.2em;
+    }
+
+    /* Modaller tam genişlik + safe-area için dikey sınır */
+    #settings-modal, #skin-modal {
+        width: min(94vw, 360px);
+        max-height: calc(85vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        padding: 18px 14px 14px;
+    }
+    .settings-title { font-size: 12px; margin-bottom: 12px; }
+    .settings-label { font-size: 10px; }
 }
 
-/* Ekstra Kısa Ekranlara veya Yatay (Landscape) Modlara Özel */
-@media screen and (max-height: 650px) {
-    .score-container  { margin-top: 1vh; }
-    .moto-area        { top: 46%; }
-    .moto-hero        { width: 110px; }
-    .bottom-area      { gap: 4px; padding-bottom: 6px; }
-    .play-button      { margin-bottom: 4px; }
-    .play-button-inner{ padding: 0.4rem 1rem; }
-    .secondary-menu-btn { padding: 6px 12px; font-size: 11px; }
-    .moto-select-btn { padding: 5px 10px; font-size: 9px; }
+/* Ekstra küçük ekranlar (iPhone SE vb.) */
+@media (pointer: coarse) and (max-height: 680px) {
+    #settings-btn     { top: max(130px, calc(env(safe-area-inset-top, 0px) + 110px)); }
+    .score-container  { margin-top: max(140px, calc(env(safe-area-inset-top, 0px) + 120px)); }
+    .moto-hero        { width: clamp(80px, 28vw, 130px); }
+    .bottom-area      { gap: 6px; padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+    .play-button-inner{ padding: 0.5rem 1rem; }
+    .secondary-menu-btn { padding: 8px 12px; }
+    .moto-select-btn  { padding: 6px 12px; }
+}
+
+/* Yatay (landscape) mobil */
+@media (pointer: coarse) and (orientation: landscape) {
+    /* Landscape'te safe area yanlarda (notch sola/sağa bakıyor) */
+    #settings-btn {
+        top: max(16px, calc(env(safe-area-inset-top, 0px) + 10px));
+        right: max(14px, calc(env(safe-area-inset-right, 0px) + 14px));
+    }
+    .score-container { margin-top: max(12px, calc(env(safe-area-inset-top, 0px) + 8px)); }
+    .moto-area       { display: none; }
+    .bottom-area {
+        gap: 6px;
+        padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+        padding-left:  max(0px, env(safe-area-inset-left, 0px));
+        padding-right: max(0px, env(safe-area-inset-right, 0px));
+    }
+    .play-button-inner  { padding: 0.4rem 1rem; }
+    .play-button span   { font-size: 1.3rem; }
+    .secondary-menu-btn { padding: 7px 12px; font-size: 11px; }
+    .moto-select-btn    { padding: 5px 12px; font-size: 9px; }
 }
     </style>
 </head>
@@ -716,22 +827,22 @@ body::after {
         <div class="settings-divider"></div>
         <div class="skin-list">
             <div class="skin-row" data-skin="blue">
-                <img src="/assets/Motorcycles/blue.png" alt="Blue" />
+                <img src="/assets/Motorcycles/blue.png" alt="Blue" loading="lazy" decoding="async" />
                 <div class="skin-row-name">Blue</div>
                 <div class="skin-row-check"></div>
             </div>
             <div class="skin-row" data-skin="brown">
-                <img src="/assets/Motorcycles/brown.png" alt="Brown" />
+                <img src="/assets/Motorcycles/brown.png" alt="Brown" loading="lazy" decoding="async" />
                 <div class="skin-row-name">Brown</div>
                 <div class="skin-row-check"></div>
             </div>
             <div class="skin-row" data-skin="red">
-                <img src="/assets/Motorcycles/red.png" alt="Red" />
+                <img src="/assets/Motorcycles/red.png" alt="Red" loading="lazy" decoding="async" />
                 <div class="skin-row-name">Red</div>
                 <div class="skin-row-check"></div>
             </div>
             <div class="skin-row" data-skin="purple">
-                <img src="/assets/Motorcycles/purple.png" alt="Purple" />
+                <img src="/assets/Motorcycles/purple.png" alt="Purple" loading="lazy" decoding="async" />
                 <div class="skin-row-name">Purple</div>
                 <div class="skin-row-check"></div>
             </div>
