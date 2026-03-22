@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -n \"private createStaticLine\\\\|createStaticLine.*{$\\\\|isStatic\\\\|label.*terrain\\\\|chamfer.*terrain\\\\|restitution.*terrain\\\\|friction.*terrain\" \"C:/Users/emiry/Desktop/rider/src/scenes/Game.ts\")",
+      "Bash(npx tsc:*)",
+      "Bash(grep -n \"submitScore\\\\|triggerHaptic\\\\|window\\\\.innerWidth\\\\|window\\\\.innerHeight\\\\|resize\" /c/Users/emiry/Desktop/rider/src/main.ts /c/Users/emiry/Desktop/rider/src/scenes/*.ts /c/Users/emiry/Desktop/rider/index.html)",
+      "Bash(npm run:*)"
+    ]
+  }
+}
