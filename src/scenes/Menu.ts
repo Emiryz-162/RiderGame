@@ -14,7 +14,7 @@ export default class Menu extends Phaser.Scene {
     private readonly GHOST_COUNT = 8;
     private readonly GHOST_SAMPLE_EVERY = 3;
     private virtualX: number = 0;
-    private readonly virtualSpeed: number = 24;
+    private readonly virtualSpeed: number = 12; // Hızı yarıya indirildi
 
     constructor() {
         super("Menu");
@@ -219,12 +219,13 @@ export default class Menu extends Phaser.Scene {
                 const snap = this.ghostHistory[i];
                 const t = (i + 1) / (this.GHOST_COUNT + 1);
                 
-                let dx = snap.vX - this.virtualX;
+                // virtualX - snap.vX negatif değerdir
+                // Hızı ve uzunluğu bağımsız ayarlamak adına dx'i sıkıştırıyoruz
+                let dx = (snap.vX - this.virtualX) * 0.8; // Orijinalin ~2.5 katı kısalıkta bir iz (hızdan%50 + çarpandan%20)
                 
-                // Sabit statik görüntüyü bozmak için dalgalanma (wobble) efekti
-                // time * 0.015 rüzgar salınımı hissi verir
-                let dy = Math.sin(time * 0.015 - i * 0.6) * 6;
-                let rot = Math.sin(time * 0.010 - i * 0.4) * 3;
+                // Çok çok hafif bir rüzgar/dalgalanma hissi
+                let dy = Math.sin(time * 0.012 - i * 0.6) * 1.5;
+                let rot = Math.sin(time * 0.008 - i * 0.4) * 0.5;
                 
                 ghost.style.transform = `translate(${dx}px, ${dy}px) rotate(${rot}deg)`;
                 ghost.style.opacity = ((1 - t) * 0.38 * ghostSpeedRatio).toString();
