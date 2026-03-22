@@ -76,7 +76,7 @@ export default class Game extends Phaser.Scene {
     private boostGroup: any[] = [];
     private boostActiveMs: number = 0;
     private readonly boostDuration: number = 4500;
-    private readonly boostMaxSpeed: number = 32;
+    private readonly boostMaxSpeed: number = 27;
     private descentAllowance: number = 0; // Pixels of descent allowed, earned by climbing up first
     private lastChunkEndSlope: number = 0; // dy/dx continuity hint between generated chunks
     private readonly terrainMinY: number = 280;
@@ -885,34 +885,7 @@ export default class Game extends Phaser.Scene {
                 // Shuffle-bag selection: every parkour type appears before any repeats
                 const parkourType = this.drawNextParkour();
 
-                if (parkourType === 1) {
-                    // Parkour 1: Flight Jump Ramp
-                    splinesData.push({
-                        points: [
-                            new Phaser.Math.Vector2(p1.x, p1.y),
-                            new Phaser.Math.Vector2(p1.x + 400, p1.y), // flat approach
-
-                            // Exponential rise (quarter circle-ish) - Spread out horizontally for easier climb
-                            new Phaser.Math.Vector2(p1.x + 800, p1.y - 15),
-                            new Phaser.Math.Vector2(p1.x + 1150, p1.y - 60),
-                            new Phaser.Math.Vector2(p1.x + 1450, p1.y - 150),
-                            new Phaser.Math.Vector2(p1.x + 1720, p1.y - 280),
-                            new Phaser.Math.Vector2(p1.x + 1960, p1.y - 450),
-                            new Phaser.Math.Vector2(p1.x + 2150, p1.y - 600) // Steep vertical lip!
-
-                            // NO descending connections, it's a pure cliff drop-off
-                        ], multiplier: 3.0, bypassSlopeClamp: true // High resolution so the curve is very smooth and not clamped
-                    });
-
-                    // The landing zone (completely disconnected gap)
-                    // Brought closer to the ramp to reduce the horizontal gap
-                    splinesData.push({
-                        points: [
-                            new Phaser.Math.Vector2(p1.x + 2900, p1.y + 100), // starts closer now
-                            new Phaser.Math.Vector2(p1.x + 3900, p1.y) // slope back to baseline 0
-                        ], multiplier: 1.0
-                    });
-                } else if (parkourType === 3) {
+                if (parkourType === 3) {
                     // Parkour 3: Triangle Ramp (no base line)
                     // Two straight angled sides meeting at a peak. Motor launches off the top.
                     const triBaseW = 700;   // narrower base = steeper slopes on both sides
@@ -996,20 +969,20 @@ export default class Game extends Phaser.Scene {
                     this.createStaticLine({ x: bX, y: p1.y + bowlDepth }, { x: bX + flatBottom, y: p1.y + bowlDepth });
                     bX += flatBottom;
 
-                    // === Ascent: (1-cos(t*π/2)) ramp — smooth start from flat, gets steeper, SHARP steep launch at top ===
+                    // === Ascent: sin²(t*π/2) — smooth start AND smooth top, no sharp corner at launch ===
                     const ascentWidth = bowlWidth + 300;
                     const ascentSteps = Math.ceil(ascentWidth / stepPx);
                     prevPt = { x: bX, y: p1.y + bowlDepth };
                     const totalRise = bowlDepth + kickerExtra;
                     for (let i = 1; i <= ascentSteps; i++) {
                         const t = i / ascentSteps;
-                        // (1-cos): slope=0 at bottom (smooth join from flat), slope=MAX at top (steep launch)
-                        const rise = (1 - Math.cos(t * Math.PI / 2)) * totalRise;
+                        // sin²: slope=0 at bottom AND at top — ramp flattens into cliff, no sharp corner
+                        const rise = Math.pow(Math.sin(t * Math.PI / 2), 2) * totalRise;
                         const nextPt = { x: bX + t * ascentWidth, y: p1.y + bowlDepth - rise };
                         this.createStaticLine(prevPt, nextPt);
                         prevPt = nextPt;
                     }
-                    bX += ascentWidth; // ends above road level at max slope = launch!
+                    bX += ascentWidth;
 
                     // === Disconnected landing pad (far, at road level) ===
                     const landPadStart = bX + 500; // reduced air gap
@@ -1111,40 +1084,6 @@ export default class Game extends Phaser.Scene {
                     this.lastTerrainPoint = { x: mX10, y: p1.y };
                     splinesData.length = 0;
 
-                } else if (parkourType === 12) {
-                    // Parkour 12: TWIN PEAKS
-                    // Two tall sharp triangles side by side. Launch off each, land in between.
-                    const sp12 = 12, pkW = 1100, pkH = 600, midGap = 400;
-                    let tX = p1.x;
-                    this.createStaticLine({ x: tX, y: p1.y }, { x: tX + 400, y: p1.y }); tX += 400;
-                    const drawPeak = (sx: number) => {
-                        const half = pkW / 2;
-                        const peakY = p1.y - pkH;
-                        const stL = Math.ceil(half / sp12);
-                        let pr = { x: sx, y: p1.y };
-                        // SMOOTH ENTRY: 1 - cos easing applied to entry slope
-                        for (let i = 1; i <= stL; i++) {
-                            const t = i / stL;
-                            const ease = 1 - Math.cos(t * Math.PI / 2);
-                            const n = { x: sx + t * half, y: p1.y + (peakY - p1.y) * ease };
-                            this.createStaticLine(pr, n); pr = n;
-                        }
-                        for (let i = 1; i <= stL; i++) {
-                            const t = i / stL;
-                            const ease = Math.sin(t * Math.PI / 2);
-                            const n = { x: sx + half + t * half, y: peakY + (p1.y - peakY) * ease };
-                            this.createStaticLine(pr, n); pr = n;
-                        }
-                        return sx + pkW;
-                    };
-                    tX = drawPeak(tX);
-                    this.createStaticLine({ x: tX, y: p1.y }, { x: tX + midGap, y: p1.y }); tX += midGap;
-                    tX = drawPeak(tX);
-                    this.createStaticLine({ x: tX, y: p1.y }, { x: tX + 400, y: p1.y }); tX += 400;
-                    this.updateLastChunkEndSlope([new Phaser.Math.Vector2(tX - 20, p1.y), new Phaser.Math.Vector2(tX, p1.y)]);
-                    this.lastTerrainPoint = { x: tX, y: p1.y };
-                    splinesData.length = 0;
-
                 } else if (parkourType === 13) {
                     // Parkour 13: SKI JUMP
                     // Long flat descent → short sharp curved kicker → massive air
@@ -1162,11 +1101,11 @@ export default class Game extends Phaser.Scene {
                         this.createStaticLine(prevJ, n); prevJ = n;
                     }
                     jX += dsW;
-                    // Short curved kicker: 1-cos easing from bottom back up + overshoot
+                    // Kicker: sin²(t*π/2) — smooth base AND smooth top, no sharp corner at launch
                     const kW = 600, kTotal = dsH + 280;
                     const kS = Math.ceil(kW / sp13);
                     prevJ = { x: jX, y: p1.y + dsH };
-                    for (let i = 1; i <= kS; i++) { const t = i / kS; const rise = (1 - Math.cos(t * Math.PI / 2)) * kTotal; const n = { x: jX + t * kW, y: p1.y + dsH - rise }; this.createStaticLine(prevJ, n); prevJ = n; }
+                    for (let i = 1; i <= kS; i++) { const t = i / kS; const rise = Math.pow(Math.sin(t * Math.PI / 2), 2) * kTotal; const n = { x: jX + t * kW, y: p1.y + dsH - rise }; this.createStaticLine(prevJ, n); prevJ = n; }
                     jX += kW;
                     // Landing
                     const jLand = jX + 800;
@@ -1251,20 +1190,20 @@ export default class Game extends Phaser.Scene {
                     const volW = 1400, volH = 900;
                     let vX = p1.x;
                     this.createStaticLine({ x: vX, y: p1.y }, { x: vX + 400, y: p1.y }); vX += 400;
-                    // Ascent: smooth base, steep top FIX logic
+                    // Ascent: S-curve (sin²) — tepede eğim sıfıra düşer, keskin köşe olmaz
                     const vS = Math.ceil(volW / sp17);
                     let prevV = { x: vX, y: p1.y };
                     for (let i = 1; i <= vS; i++) {
                         const t = i / vS;
-                        // y(t) = 1 - Math.cos(t * PI / 2) creates a gentle slope at t=0 that gets steep at t=1
-                        const ease = 1 - Math.cos(t * Math.PI / 2);
+                        // sin²(t*π/2): slope=0 at start AND at top — smooth flat connection at crater rim
+                        const ease = Math.pow(Math.sin(t * Math.PI / 2), 2);
                         const y = p1.y - ease * volH;
                         const n = { x: vX + t * volW, y };
                         this.createStaticLine(prevV, n); prevV = n;
                     }
                     vX += volW;
-                    // Short flat crater rim
-                    this.createStaticLine({ x: vX, y: p1.y - volH }, { x: vX + 150, y: p1.y - volH }); vX += 150;
+                    // Flat crater rim — genişletildi, tepe yumuşak geçiş için yeterli alan
+                    this.createStaticLine({ x: vX, y: p1.y - volH }, { x: vX + 350, y: p1.y - volH }); vX += 350;
                     // Cliff — terrain ends here
                     const vLand = vX + 500;
                     this.createStaticLine({ x: vLand, y: p1.y + 100 }, { x: vLand + 1400, y: p1.y });
@@ -1291,11 +1230,11 @@ export default class Game extends Phaser.Scene {
                     }
                     dX += dipW;
                     this.createStaticLine({ x: dX, y: p1.y + dipH }, { x: dX + 300, y: p1.y + dipH }); dX += 300; // wider flat bottom
-                    // Ascent + overshoot for air (already using 1-cos)
+                    // Ascent: sin²(t*π/2) — smooth base AND smooth top, no sharp corner
                     prevDp = { x: dX, y: p1.y + dipH };
                     const asW = 500, asTotal = dipH + 200;
                     const asS = Math.ceil(asW / sp18);
-                    for (let i = 1; i <= asS; i++) { const t = i / asS; const rise = (1 - Math.cos(t * Math.PI / 2)) * asTotal; const n = { x: dX + t * asW, y: p1.y + dipH - rise }; this.createStaticLine(prevDp, n); prevDp = n; }
+                    for (let i = 1; i <= asS; i++) { const t = i / asS; const rise = Math.pow(Math.sin(t * Math.PI / 2), 2) * asTotal; const n = { x: dX + t * asW, y: p1.y + dipH - rise }; this.createStaticLine(prevDp, n); prevDp = n; }
                     dX += asW;
                     const dLand = dX + 450;
                     this.createStaticLine({ x: dLand, y: p1.y + 50 }, { x: dLand + 1000, y: p1.y });
@@ -1443,7 +1382,7 @@ export default class Game extends Phaser.Scene {
     private drawNextParkour(): number {
         if (this.parkourBag.length === 0) {
             // Refill with all parkour IDs
-            const ids = [1, 2, 3, 4, 6, 8, 10, 12, 13, 14, 15, 17, 18]; // 7 kaldırıldı (SPEED CLIFF), 19 kaldırıldı (TRIPLE VALLEY)
+            const ids = [2, 3, 4, 6, 8, 10, 13, 14, 15, 17, 18]; // 1 kaldırıldı (FLIGHT JUMP RAMP), 7 kaldırıldı (SPEED CLIFF), 12 kaldırıldı (TWIN PEAKS), 19 kaldırıldı (TRIPLE VALLEY)
             // Fisher-Yates shuffle
             for (let i = ids.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));
@@ -1927,7 +1866,7 @@ export default class Game extends Phaser.Scene {
         if (this.pendingFlips > 0) {
             const combo = this.pendingFlips;
             this.flipCount += combo * 10;
-            this.kinVelX = Math.min(this.boostMaxSpeed, this.kinVelX + combo * 0.85);
+            this.kinVelX = Math.min(this.boostMaxSpeed, this.kinVelX + combo * 0.50);
             this.audio.playGem();
             if (typeof (window as any).triggerHaptic === 'function') (window as any).triggerHaptic('success');
             // Landing particle effect: count ve speed combo'ya göre ölçeklenir
@@ -2673,7 +2612,7 @@ export default class Game extends Phaser.Scene {
                 if (Math.hypot(dx, dy) < 48) {
                     boost.isCollected = true;
                     this.boostActiveMs = this.boostDuration;
-                    this.kinVelX = Math.min(this.kinVelX + 7, this.boostMaxSpeed);
+                    this.kinVelX = Math.min(this.kinVelX + 4, this.boostMaxSpeed);
                     this.cameras.main.flash(140, 255, 180, 0, true);
                     this.spawnBoostPopup(boost.position.x, boost.position.y - 55);
                     if (typeof (window as any).triggerHaptic === 'function') (window as any).triggerHaptic('heavy');
@@ -2690,7 +2629,7 @@ export default class Game extends Phaser.Scene {
             this.boostActiveMs = Math.max(0, this.boostActiveMs - delta);
             // Boost süresince hafif itki uygula
             if (this.kinOnGround && this.isAccelerating) {
-                this.kinVelX = Math.min(this.kinVelX + 0.12 * dt, this.boostMaxSpeed);
+                this.kinVelX = Math.min(this.kinVelX + 0.06 * dt, this.boostMaxSpeed);
             }
         }
 
