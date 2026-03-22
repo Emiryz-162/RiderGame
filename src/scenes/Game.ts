@@ -1878,6 +1878,8 @@ export default class Game extends Phaser.Scene {
         const landingAngle = centerSurf.angle;
         const signedTiltToRoad = Phaser.Math.Angle.Wrap(landingAngle - body.angle);
         const tiltFromRoad = Math.abs(signedTiltToRoad);
+        const landingRotationDelta = this.wasAirborne ? Phaser.Math.Angle.Wrap(body.angle - this.lastAirAngle) : 0;
+        const landedRotationAbs = Math.abs(this.airRotationAccumulator + landingRotationDelta);
         const normalSpeed = body.velocity.x * (-Math.sin(landingAngle)) + body.velocity.y * Math.cos(landingAngle);
         const landingImpact = Math.max(0, normalSpeed);
         const spinSpeed = Math.abs(body.angularVelocity);
@@ -1971,6 +1973,14 @@ export default class Game extends Phaser.Scene {
             em.speed = savedSpeed;
             this.spawnComboPopup(combo * 10, body.position.x, body.position.y - 55);
             this.pendingFlips = 0;
+        } else if (this.flipCount === 0 && landedRotationAbs >= Math.PI) {
+            const firstHalfFlipScore = 5;
+            this.flipCount += firstHalfFlipScore;
+            this.kinVelX = Math.min(this.boostMaxSpeed, this.kinVelX + 0.45);
+            this.audio.playGem();
+            if (typeof (window as any).triggerHaptic === 'function') (window as any).triggerHaptic('success');
+            this.sparksEmitter.explode(10, body.position.x, body.position.y - 20);
+            this.spawnComboPopup(firstHalfFlipScore, body.position.x, body.position.y - 55);
         }
 
         return true;
