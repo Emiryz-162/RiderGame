@@ -6,6 +6,15 @@ export default class Menu extends Phaser.Scene {
     private isGameOver: boolean = false;
     private readonly audio = getAudioManager();
     private menuFxCleanup: (() => void) | null = null;
+    
+    // Trail Efekti (Ghost) Değişkenleri
+    private ghostPool: HTMLImageElement[] = [];
+    private ghostHistory: { vX: number }[] = [];
+    private ghostFrameCounter: number = 0;
+    private readonly GHOST_COUNT = 8;
+    private readonly GHOST_SAMPLE_EVERY = 3;
+    private virtualX: number = 0;
+    private readonly virtualSpeed: number = 24;
 
     constructor() {
         super("Menu");
@@ -95,7 +104,11 @@ export default class Menu extends Phaser.Scene {
 
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
             this.cleanupMenuFx();
+            this.cleanupGhostTrail();
         });
+
+        // Initialize ghost trail
+        this.initGhostTrail();
 
         (window as any).render_game_to_text = () => JSON.stringify({
             mode: "menu",
@@ -139,5 +152,71 @@ export default class Menu extends Phaser.Scene {
         if (!this.menuFxCleanup) return;
         this.menuFxCleanup();
         this.menuFxCleanup = null;
+    }
+
+    private initGhostTrail() {
+        this.ghostPool = [];
+        this.ghostHistory = [];
+        this.ghostFrameCounter = 0;
+        this.virtualX = 0;
+
+        document.querySelectorAll(".ghost-trail").forEach(el => el.remove());
+
+        const motoArea = document.querySelector(".moto-area");
+        if (motoArea) {
+            for (let i = 0; i < this.GHOST_COUNT; i++) {
+                const ghost = document.createElement("img");
+                ghost.className = "moto-hero ghost-trail";
+                ghost.style.position = "absolute";
+                ghost.style.top = "0";
+                ghost.style.left = "0";
+                ghost.style.opacity = "0";
+                ghost.style.pointerEvents = "none";
+                ghost.style.zIndex = (4 - i * 0.1).toString();
+                motoArea.appendChild(ghost);
+                this.ghostPool.push(ghost);
+            }
+        }
+    }
+
+    private cleanupGhostTrail() {
+        document.querySelectorAll(".ghost-trail").forEach(el => el.remove());
+        this.ghostPool = [];
+    }
+
+    update(_time: number, _delta: number) {
+        const uiLayer = document.getElementById("ui-layer");
+        if (!uiLayer || uiLayer.style.display === "none") return;
+
+        this.virtualX += this.virtualSpeed;
+        this.ghostFrameCounter++;
+
+        if (this.ghostFrameCounter % this.GHOST_SAMPLE_EVERY === 0) {
+            this.ghostHistory.unshift({ vX: this.virtualX });
+            if (this.ghostHistory.length > this.GHOST_COUNT) this.ghostHistory.pop();
+        }
+
+        const hero = document.querySelector<HTMLImageElement>('.moto-hero:not(.ghost-trail)');
+        if (!hero) return;
+
+        const currentSrc = hero.src;
+        const ghostSpeedRatio = 1.0; 
+
+        for (let i = 0; i < this.ghostPool.length; i++) {
+            const ghost = this.ghostPool[i];
+            if (i < this.ghostHistory.length) {
+                const snap = this.ghostHistory[i];
+                const t = (i + 1) / (this.GHOST_COUNT + 1);
+                
+                let dx = snap.vX - this.virtualX;
+                
+                ghost.style.transform = `translateX(${dx}px)`;
+                ghost.style.opacity = ((1 - t) * 0.34 * ghostSpeedRatio).toString();
+                if (ghost.src !== currentSrc) ghost.src = currentSrc;
+                ghost.style.display = "block";
+            } else {
+                ghost.style.display = "none";
+            }
+        }
     }
 }
