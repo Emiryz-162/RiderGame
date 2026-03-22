@@ -2064,13 +2064,20 @@ export default class Game extends Phaser.Scene {
             const targetX = parts[1].position.x;
             const targetY = parts[1].position.y - 19;
 
-            // visualY: sprite Y'sini fizik Y'sinden bağımsız lerp'le, iniş sertliğini yumuşat.
-            // Havada çok hızlı takip (0.95), zeminde iniş sonrası yavaş settle (0.38).
+            // visualY: sprite Y'sini fizik Y'sinden bağımsız lerp'le.
+            // Asimetrik hız: sprite YUKARI gitmeli ise (zemine girme riski) hızlı snap,
+            // AŞAĞI yerleşmeli ise (iniş sonrası settle) yavaş smooth.
+            // Phaser'da Y aşağı yönde artar:
+            //   targetY < visualY → sprite yukarı çıkmalı → hızlı (teker zeminden çıksın)
+            //   targetY > visualY → sprite aşağı inecek → yavaş (iniş smooth gözüksün)
             if (!this.visualInitialized) {
                 this.visualY = targetY;
                 this.visualInitialized = true;
             } else {
-                const yRate = this.kinOnGround ? 0.38 : 0.95;
+                const movingUp = targetY < this.visualY;
+                const yRate = movingUp
+                    ? (this.kinOnGround ? 0.90 : 0.95)   // yukarı: hızlı (zemine girmesin)
+                    : (this.kinOnGround ? 0.38 : 0.95);  // aşağı: zemindeyse yavaş settle, havada hızlı
                 const yLerp = 1 - Math.pow(1 - yRate, this.currentDt);
                 this.visualY += (targetY - this.visualY) * yLerp;
             }
