@@ -166,13 +166,18 @@ export default class Menu extends Phaser.Scene {
         if (motoArea) {
             for (let i = 0; i < this.GHOST_COUNT; i++) {
                 const ghost = document.createElement("img");
-                ghost.className = "moto-hero ghost-trail";
+                // "moto-hero" sınıfını kaldırarak drop-shadow parlama yığılmasını önlüyoruz (statik blob olmasın)
+                ghost.className = "ghost-trail";
                 ghost.style.position = "absolute";
                 ghost.style.top = "0";
                 ghost.style.left = "0";
+                ghost.style.width = "280px";
+                ghost.style.height = "auto";
                 ghost.style.opacity = "0";
                 ghost.style.pointerEvents = "none";
-                ghost.style.zIndex = (4 - i * 0.1).toString();
+                ghost.style.zIndex = "10"; // Motorun arkasında olacak
+                // Orijinal görünümü bozmadan sadece şeffaflıkla iz yapıyoruz
+                ghost.style.filter = "none"; 
                 motoArea.appendChild(ghost);
                 this.ghostPool.push(ghost);
             }
@@ -184,7 +189,7 @@ export default class Menu extends Phaser.Scene {
         this.ghostPool = [];
     }
 
-    update(_time: number, _delta: number) {
+    update(time: number, _delta: number) {
         const uiLayer = document.getElementById("ui-layer");
         if (!uiLayer || uiLayer.style.display === "none") return;
 
@@ -199,6 +204,12 @@ export default class Menu extends Phaser.Scene {
         const hero = document.querySelector<HTMLImageElement>('.moto-hero:not(.ghost-trail)');
         if (!hero) return;
 
+        // Orijinal motosikleti öne almak için ayarlarını güçlendiriyoruz
+        if (hero.style.zIndex !== "20") {
+            hero.style.position = "relative";
+            hero.style.zIndex = "20";
+        }
+
         const currentSrc = hero.src;
         const ghostSpeedRatio = 1.0; 
 
@@ -210,8 +221,13 @@ export default class Menu extends Phaser.Scene {
                 
                 let dx = snap.vX - this.virtualX;
                 
-                ghost.style.transform = `translateX(${dx}px)`;
-                ghost.style.opacity = ((1 - t) * 0.34 * ghostSpeedRatio).toString();
+                // Sabit statik görüntüyü bozmak için dalgalanma (wobble) efekti
+                // time * 0.015 rüzgar salınımı hissi verir
+                let dy = Math.sin(time * 0.015 - i * 0.6) * 6;
+                let rot = Math.sin(time * 0.010 - i * 0.4) * 3;
+                
+                ghost.style.transform = `translate(${dx}px, ${dy}px) rotate(${rot}deg)`;
+                ghost.style.opacity = ((1 - t) * 0.38 * ghostSpeedRatio).toString();
                 if (ghost.src !== currentSrc) ghost.src = currentSrc;
                 ghost.style.display = "block";
             } else {
