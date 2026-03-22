@@ -1056,39 +1056,6 @@ export default class Game extends Phaser.Scene {
                     this.lastTerrainPoint = { x: hX, y: p1.y };
                     splinesData.length = 0;
 
-                } else if (parkourType === 7) {
-                    // Parkour 7: SPEED CLIFF
-                    // Long gradual uphill ramp → sudden cliff drop for massive hangtime.
-                    const sp7 = 12;
-                    const rampW = 2800, rampH = 380; // very long gentle slope
-                    let cX = p1.x;
-
-                    // flat approach
-                    this.createStaticLine({ x: cX, y: p1.y }, { x: cX + 400, y: p1.y });
-                    cX += 400;
-
-                    // Gentle uphill: smooth start transitioning into linear slope
-                    const rSteps = Math.ceil(rampW / sp7);
-                    let prevC = { x: cX, y: p1.y };
-                    for (let i = 1; i <= rSteps; i++) {
-                        const t = i / rSteps;
-                        const ease = 1 - Math.cos(t * Math.PI / 2);
-                        const nextC = { x: cX + t * rampW, y: p1.y - ease * rampH };
-                        this.createStaticLine(prevC, nextC);
-                        prevC = nextC;
-                    }
-                    cX += rampW;
-                    // ---- CLIFF: terrain just ENDS here, no descent drawn ----
-
-                    // Landing pad far below and ahead
-                    const cliffLandX = cX + 700;
-                    this.createStaticLine({ x: cliffLandX, y: p1.y + 100 }, { x: cliffLandX + 1400, y: p1.y });
-                    const cliffEndX = cliffLandX + 1400;
-
-                    this.updateLastChunkEndSlope([new Phaser.Math.Vector2(cliffEndX - 20, p1.y), new Phaser.Math.Vector2(cliffEndX, p1.y)]);
-                    this.lastTerrainPoint = { x: cliffEndX, y: p1.y };
-                    splinesData.length = 0;
-
                 } else if (parkourType === 8) {
                     // Parkour 8: S-WAVE VALLEY
                     // Road dips into a smooth valley then rises back up — one full sine wave.
@@ -1476,7 +1443,7 @@ export default class Game extends Phaser.Scene {
     private drawNextParkour(): number {
         if (this.parkourBag.length === 0) {
             // Refill with all parkour IDs
-            const ids = [1, 2, 3, 4, 6, 7, 8, 10, 12, 13, 14, 15, 17, 18]; // 19 kaldırıldı (TRIPLE VALLEY)
+            const ids = [1, 2, 3, 4, 6, 8, 10, 12, 13, 14, 15, 17, 18]; // 7 kaldırıldı (SPEED CLIFF), 19 kaldırıldı (TRIPLE VALLEY)
             // Fisher-Yates shuffle
             for (let i = ids.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));
@@ -2415,8 +2382,10 @@ export default class Game extends Phaser.Scene {
                 if (centerSurf) {
                     const frontProbeDistance = Math.max(22, Math.abs(this.frontWheelLocal.x) * 0.7);
                     const frontProbeSurf = this.getTerrainSurfaceAt(this.kinX + frontProbeDistance);
+                    // slopeAngle (geride kalan açı) dahil edilmez — tepe noktasında sol yokuşun
+                    // geri dönük açısı false "hâlâ tırmanıştayız" sinyali üretiyor ve launch'u engelliyor.
+                    // Sadece mevcut konum + ilerisi bakılır.
                     const steepUphillAngle = this.getSteepestUphillAngle(
-                        slopeAngle,
                         centerSurf.angle,
                         frontProbeSurf ? frontProbeSurf.angle : 0
                     );
@@ -2433,6 +2402,9 @@ export default class Game extends Phaser.Scene {
                     // centerSurf.angle > -0.08: terrain hâlâ belirgin şekilde yukan bakıyorsa crest değildir
                     const terrainAngleDelta = Phaser.Math.Angle.Wrap(centerSurf.angle - slopeAngle);
                     const isCrestingHill = terrainAngleDelta > 0.13 && this.kinVelX > 9 && centerSurf.angle > -0.08;
+                    // Keskin üçgen tepe: çok büyük açı değişimi — düşük hızda da havalanır.
+                    // kinVelX > 9 şartı olmadan, hız sıfıra düşmüş olsa bile tepe noktasında launch tetiklenir.
+                    const isSharpPeak = terrainAngleDelta > 0.50 && centerSurf.angle > -0.08 && this.kinVelX > 1.5;
 
                     // Yere saplanmamak için tekerlek hedef noktası kontrolü
                     // Dik inişte terrain açısını (slopeAngle) kullanarak fazladan tolerans ekle — böylece
@@ -2453,7 +2425,7 @@ export default class Game extends Phaser.Scene {
                     const isOnSteepUphill = steepUphillAngle < -0.12;
 
                     // Eğer yer fiziksel menzilden (+launchGap) aşağıda kalıyorsa veya yokuş ucundan fırlıyorsak...
-                    if (!shouldStickToSteepClimb && !isOnSteepUphill && ((groundTargetY > oldY + expectedVy * dt + launchGap && this.kinVelX > 7) || isCrestingHill)) {
+                    if (!shouldStickToSteepClimb && !isOnSteepUphill && ((groundTargetY > oldY + expectedVy * dt + launchGap && this.kinVelX > 7) || isCrestingHill || isSharpPeak)) {
                         if (dt > 0) {
                             this.lastGroundVelX = (this.kinX - prevKinX) / dt;
                             this.lastGroundVelY = (groundTargetY - prevKinY) / dt;
@@ -2467,7 +2439,7 @@ export default class Game extends Phaser.Scene {
                         // Uçuş sırasında momentum otomatik olarak leaveGroundIntoAir içindeki kinAngle'dan alınır.
 
                         // Yokuş ucundan fırlıyorsak, burnu aniden aşağı eğmesini engellemek için çok hafif yukarı denge.
-                        if (isCrestingHill) this.kinAngularVel = -0.05;
+                        if (isCrestingHill || isSharpPeak) this.kinAngularVel = -0.05;
 
                         this.leaveGroundIntoAir(b);
                         this.syncKinematicFromBody(b);
