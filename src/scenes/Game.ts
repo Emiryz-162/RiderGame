@@ -2342,6 +2342,8 @@ export default class Game extends Phaser.Scene {
                 // sin < 0 = tırmanış, sin > 0 = iniş
                 const uphillFactor = Math.max(0, -Math.sin(slopeAngle));   // 0..1
                 const downhillFactor = Math.max(0, Math.sin(slopeAngle));  // 0..1
+                const uphillNorm = Phaser.Math.Clamp((uphillFactor - 0.18) / 0.55, 0, 1);
+                const climbAssistActive = this.isAccelerating && uphillFactor > 0.18;
 
                 // Önceki eğim açısını kaydet
                 const oldAngle = this.kinAngle;
@@ -2352,9 +2354,8 @@ export default class Game extends Phaser.Scene {
                     const accelRate = 0.034 + lowSpeedBoost + (downhillFactor * 0.034) - (uphillFactor * 0.006);
                     this.kinVelX += accelRate * dt;
                     // Dik yokuşta gazla daima minimum ilerleme garantisi (takılma engeli)
-                    if (uphillFactor > 0.18) {
-                        const uphillNorm = Phaser.Math.Clamp((uphillFactor - 0.18) / 0.55, 0, 1);
-                        const minClimbSpeed = Phaser.Math.Linear(this.minGroundCruiseSpeed, 4.4, uphillNorm);
+                    if (climbAssistActive) {
+                        const minClimbSpeed = Phaser.Math.Linear(this.minGroundCruiseSpeed + 0.9, 6.1, uphillNorm);
                         this.kinVelX = Math.max(this.kinVelX, minClimbSpeed);
                     }
                 } else {
@@ -2373,9 +2374,9 @@ export default class Game extends Phaser.Scene {
                 this.kinVelX = Math.max(0, this.kinVelX);
 
                 // Dikey rampalarda bile çok hafif bir x ilerlemesi garanti edilir.
-                const climbAssistActive = this.isAccelerating && uphillFactor > 0.18 && this.kinVelX < 7.5;
                 const driveAngle = climbAssistActive ? slopeAngle : this.kinAngle;
-                const cosA = Math.max(climbAssistActive ? 0.46 : 0.35, Math.cos(driveAngle));
+                const minDriveCos = climbAssistActive ? Phaser.Math.Linear(0.58, 0.76, uphillNorm) : 0.35;
+                const cosA = Math.max(minDriveCos, Math.cos(driveAngle));
 
                 // Kaydedilecek eski konum
                 const oldY = this.kinY;
@@ -2403,12 +2404,12 @@ export default class Game extends Phaser.Scene {
                     // bike'ın kendi açısı (kinAngle) gecikmeli kalsa bile dik geçişlerde havaya kalkmaz.
                     const terrainDropAllowance = Math.max(0, Math.sin(slopeAngle)) * this.kinVelX * 0.65;
                     const launchGap = 4 + Math.max(0, (this.kinVelX - 10) * 0.35) + terrainDropAllowance;
-                    const shouldStickToSteepClimb = climbAssistActive && centerSurf.angle < -0.12 && groundTargetY <= oldY + 34;
+                    const shouldStickToSteepClimb = climbAssistActive && centerSurf.angle < -0.08 && groundTargetY <= oldY + 56;
 
                     // Dik tırmanış guard: yokuşa girerken yanlış air-launch önle.
                     // Terrain dik yukarı bakıyorsa (sin < -0.25 ≈ 14°+) asla launch tetikleme —
                     // tepe tespiti (isCrestingHill) zaten doğru noktada fırlatır.
-                    const isOnSteepUphill = centerSurf.angle < -0.25;
+                    const isOnSteepUphill = centerSurf.angle < -0.18;
 
                     // Eğer yer fiziksel menzilden (+launchGap) aşağıda kalıyorsa veya yokuş ucundan fırlıyorsak...
                     if (!shouldStickToSteepClimb && !isOnSteepUphill && ((groundTargetY > oldY + expectedVy * dt + launchGap && this.kinVelX > 7) || isCrestingHill)) {
@@ -2440,6 +2441,9 @@ export default class Game extends Phaser.Scene {
                         const angLerpDt = 1 - Math.pow(1 - angLerp, dt);
                         const angleDiff = Phaser.Math.Angle.Wrap(centerSurf.angle - this.kinAngle);
                         this.kinAngle += angleDiff * angLerpDt;
+                        if (climbAssistActive && centerSurf.angle < -0.12) {
+                            this.kinAngle = Phaser.Math.Linear(this.kinAngle, centerSurf.angle, Phaser.Math.Linear(0.45, 0.72, uphillNorm));
+                        }
 
                         // Son bir güvenlik olarak açılandırmadan ötürü tekerlek zemine giriyorsa kesin düzelt.
                         this.resolveGroundPenetration();
