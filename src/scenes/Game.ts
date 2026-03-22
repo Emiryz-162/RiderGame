@@ -11,8 +11,9 @@ export default class Game extends Phaser.Scene {
     public isGrounded: boolean = false;
     public isGameOver: boolean = false;
     public airTime: number = 0;
-    private launchVxTarget: number = 0;
     private groundKinVelXAtLaunch: number = 0;
+    private lastGroundVelX: number = 0;
+    private lastGroundVelY: number = 0;
     private spaceKey!: Phaser.Input.Keyboard.Key;
 
     // Generation
@@ -107,11 +108,10 @@ export default class Game extends Phaser.Scene {
     // Motor sabitleri
     private readonly maxGroundSpeed: number = 24;
     private readonly minGroundCruiseSpeed: number = 2.4;
+    private readonly upwardLaunchCarry: number = 0.22;
     private readonly airSpinSpeed: number = -0.07;
     private readonly airSpinLerp: number = 0.08;
     private readonly airSpinDamping: number = 0.89;
-    private readonly crestPopBoost: number = 1.15;
-    private readonly landingDriveBoost: number = 1.06;
     private readonly airDrag: number = 0.9988;
     private readonly landingContactAbove: number = 28;
     private readonly landingContactBelow: number = 32;
@@ -120,6 +120,10 @@ export default class Game extends Phaser.Scene {
     private readonly maxLandingNormalSpeed: number = 48.0;  // Yokuşta vx+vy toplandığı için yüksek tutuldu
     private readonly maxLandingAngularSpeed: number = 1.0;
     private readonly fallDeathY: number = 1650;
+    private readonly tutorialFlipPromptAirMs: number = 100;
+    private readonly rescueAirMinMs: number = 50;
+    private readonly rescueAirMaxMs: number = 500;
+    private readonly stuckAirMs: number = 2500;
     private readonly audio = getAudioManager();
     private mode: "game" | "tutorial" = "game";
     private tutorialStep: number = 0;
@@ -193,6 +197,8 @@ export default class Game extends Phaser.Scene {
         this.kinVelY = 0;
         this.kinAngularVel = 0;
         this.kinOnGround = false;
+        this.lastGroundVelX = this.kinVelX;
+        this.lastGroundVelY = 0;
 
         this.parkourState = 'FLAT';
 
@@ -649,7 +655,7 @@ export default class Game extends Phaser.Scene {
             return;
         }
 
-        if (!this.tutorialFlipWindowShown && !this.kinOnGround && this.airTime > 6) {
+        if (!this.tutorialFlipWindowShown && !this.kinOnGround && this.airTime > this.tutorialFlipPromptAirMs) {
             this.tutorialFlipWindowShown = true;
             this.tutorialStep = 2;
             this.showTutorialPrompt(
@@ -1748,32 +1754,38 @@ export default class Game extends Phaser.Scene {
         MatterLib.Body.setAngularVelocity(body, 0);
     }
 
+    private computeLaunchVelocity(speed: number, angle: number) {
+        const fallbackSpeed = Math.max(speed, 0.5);
+        const fallbackVx = Math.max(0, Math.cos(angle) * fallbackSpeed);
+        const fallbackVy = Math.sin(angle) * fallbackSpeed;
+
+        const surfaceVx = this.lastGroundVelX > 0.05 ? this.lastGroundVelX : fallbackVx;
+        const surfaceVy = Math.abs(this.lastGroundVelX) > 0.05 || Math.abs(this.lastGroundVelY) > 0.05
+            ? this.lastGroundVelY
+            : fallbackVy;
+
+        const maxUpwardCarry = fallbackSpeed * this.upwardLaunchCarry;
+        const launchVy = Math.max(surfaceVy, -maxUpwardCarry);
+        const launchVx = Math.max(0, surfaceVx);
+
+        return { speed: Math.hypot(launchVx, launchVy), vx: launchVx, vy: launchVy };
+    }
+
     private leaveGroundIntoAir(body: any) {
         const MatterLib = (Phaser.Physics.Matter as any).Matter;
-        const cosA = Math.max(0.35, Math.cos(this.kinAngle));
-        const sinA = Math.sin(this.kinAngle);
-        const crestFactor = Phaser.Math.Clamp((-sinA - 0.14) / 0.65, 0, 1);
+        // Yüzey hızını koru ama yukarı yönlü launch bileşenini bastır.
+        // Böylece araç aynı hız hissini taşır, fakat gereksiz uzun havada kalmaz.
+        const launch = this.computeLaunchVelocity(this.kinVelX, this.kinAngle);
 
-        // Yatay momentum: cosA * kinVelX — fizik doğruluğu için terrain açısına göre ölçekle.
-        // groundKinVelXAtLaunch ile hız göstergesi ve görsel efektler geçişte değişmeden korunur.
-        this.groundKinVelXAtLaunch = this.kinVelX;
-        const launchVx = cosA * Math.max(this.kinVelX, 0.5) * Phaser.Math.Linear(1, this.crestPopBoost, crestFactor * 0.45);
+        this.groundKinVelXAtLaunch = launch.vx;
 
-        // Dikey momentum: flat-bonus aşımını kısıtla — sadece base maxGroundSpeed üzerinden hesapla.
-        // Böylece düz yolda 32 hızla küçük bir tümsek dev fırlamaya yol açmaz.
-        const vertSpeed = Math.min(this.kinVelX, this.maxGroundSpeed + 2);
-        const launchVy = sinA * vertSpeed * Phaser.Math.Linear(1, this.crestPopBoost, crestFactor);
-
-        this.launchVxTarget = launchVx;
         this.kinOnGround = false;
         body.ignoreGravity = false;
         MatterLib.Body.setPosition(body, { x: this.kinX, y: this.kinY });
         MatterLib.Body.setAngle(body, this.kinAngle);
-        MatterLib.Body.setVelocity(body, { x: launchVx, y: launchVy });
+        MatterLib.Body.setVelocity(body, { x: launch.vx, y: launch.vy });
         MatterLib.Body.setAngularVelocity(body, this.kinAngularVel);
-        // Havaya çıkar çıkmaz "gösterge hızı"nı yerdeki kinematik değerde dondurma.
-        // Aksi halde audio/kamera/UI motor hız kazandı sanıyor ve oynanış hissi bozuluyor.
-        this.kinVelX = Math.sqrt(launchVx * launchVx + launchVy * launchVy);
+        this.kinVelX = launch.speed;
     }
 
     private spawnComboPopup(count: number, x: number, y: number) {
@@ -1885,6 +1897,7 @@ export default class Game extends Phaser.Scene {
         }
 
         const tangentialSpeed = body.velocity.x * Math.cos(landingAngle) + body.velocity.y * Math.sin(landingAngle);
+        const airSpeed = Math.hypot(body.velocity.x, body.velocity.y);
 
         this.kinX = body.position.x;
         // Yere indiği anda ideal yüksekliğe LERP OLMADAN, DİREKT olarak sabitler.
@@ -1899,14 +1912,15 @@ export default class Game extends Phaser.Scene {
         // Dik yokuşta sıfır hızla tutunup döngüye girmeyi engelle
         const uphillAtLanding = Math.max(0, -Math.sin(landingAngle));
         const minSpeedGuarantee = uphillAtLanding > 0.25 ? 2.0 : 0;
-        // Yatay hızın %90'ını garanti et — dik yokuş projeksiyonu hızı öldürmesin
-        const horizontalGuarantee = Math.max(0, body.velocity.x) * 0.97;
-        const landingDriveCarry = Math.max(0, tangentialSpeed) * this.landingDriveBoost;
-        // Cap: gerçek uçuş hızına (body.velocity.x) izin ver — groundKinVelXAtLaunch kullanma
-        // (groundKinVelXAtLaunch floor olarak kullanmak flat-road hızını sonsuza taşıyordu)
-        const baseCap = this.maxGroundSpeed + Math.max(0, Math.sin(landingAngle)) * 5;
-        const landingSpeedCap = Math.max(baseCap, Math.max(0, body.velocity.x));
-        this.kinVelX = Phaser.Math.Clamp(Math.max(horizontalGuarantee, tangentialSpeed, landingDriveCarry, minSpeedGuarantee), 0, landingSpeedCap);
+        const horizontalCarry = Math.max(0, body.velocity.x) * 0.92;
+        const landingCarry = Math.max(0, tangentialSpeed, horizontalCarry);
+        // Yerdeki hız artık önceki kinematic hızdan değil, havadaki gerçek hızdan türetilir.
+        // Böylece iyi bir iniş hız taşır; fakat iniş anında yapay bir ekstra ivme eklenmez.
+        const landingSpeedCap = Math.max(
+            this.maxGroundSpeed + Math.max(0, Math.sin(landingAngle)) * 5,
+            Math.min(this.boostMaxSpeed + 4, airSpeed)
+        );
+        this.kinVelX = Phaser.Math.Clamp(Math.max(landingCarry, minSpeedGuarantee), 0, landingSpeedCap);
         this.kinVelY = 0;
         this.kinAngularVel = 0;
         this.kinOnGround = true;
@@ -2274,7 +2288,7 @@ export default class Game extends Phaser.Scene {
 
     update(time: number, delta: number) {
 
-        const dt = Math.min(delta, 33.333) / 16.6667;
+        const dt = Phaser.Math.Clamp(delta / 16.6667, 0, 4);
 
         // --- Background color transition ---
         if (this.bgColorLerpT < 1) {
@@ -2320,6 +2334,8 @@ export default class Game extends Phaser.Scene {
             const b = this.player.body as any;
 
             if (this.kinOnGround) {
+                const prevKinX = this.kinX;
+                const prevKinY = this.kinY;
                 // Mevcut eğimi al — ivme ve frenlemeyi etkiler
                 const preSurf = this.getTerrainSurfaceAt(this.kinX);
                 const slopeAngle = preSurf ? preSurf.angle : 0;
@@ -2396,10 +2412,15 @@ export default class Game extends Phaser.Scene {
 
                     // Eğer yer fiziksel menzilden (+launchGap) aşağıda kalıyorsa veya yokuş ucundan fırlıyorsak...
                     if (!shouldStickToSteepClimb && !isOnSteepUphill && ((groundTargetY > oldY + expectedVy * dt + launchGap && this.kinVelX > 7) || isCrestingHill)) {
+                        if (dt > 0) {
+                            this.lastGroundVelX = (this.kinX - prevKinX) / dt;
+                            this.lastGroundVelY = (groundTargetY - prevKinY) / dt;
+                        }
+                        const launchPreview = this.computeLaunchVelocity(this.kinVelX, this.kinAngle);
 
                         // Zıplama (hop) hatasını engellemek için arabanın Y eksenini doğal uçuş yörüngesinde (beklenen) konumlandır.
                         // Önceki hatamız kinY'yi tam olarak 'oldY'de dondurmaktı, bu da yukarı uçarken 1 kareliğine aracı dümdüz yatayda sıkıştırıyordu.
-                        this.kinY = oldY + expectedVy * dt;
+                        this.kinY = oldY + launchPreview.vy * dt;
 
                         // Uçuş sırasında momentum otomatik olarak leaveGroundIntoAir içindeki kinAngle'dan alınır.
 
@@ -2425,6 +2446,10 @@ export default class Game extends Phaser.Scene {
 
                         this.kinVelY = 0;
                         this.kinAngularVel = 0;
+                        if (dt > 0) {
+                            this.lastGroundVelX = (this.kinX - prevKinX) / dt;
+                            this.lastGroundVelY = (this.kinY - prevKinY) / dt;
+                        }
                         this.snapBodyToKinematic(b);
                     }
                 } else {
@@ -2459,7 +2484,7 @@ export default class Game extends Phaser.Scene {
 
                 // Dik yokuş kenarına sıkışma kurtarma:
                 // Az havada kalmış, x hızı yok, aşağı düşüyorsa ve terrain yakınsa → erken iniş dene.
-                if (this.airTime > 3 && this.airTime < 30 && b.velocity.x < 1.5 && b.velocity.y > 0 && !this.isGameOver) {
+                if (this.airTime > this.rescueAirMinMs && this.airTime < this.rescueAirMaxMs && b.velocity.x < 1.5 && b.velocity.y > 0 && !this.isGameOver) {
                     const rescueSurf = this.getTerrainSurfaceAt(b.position.x);
                     if (rescueSurf) {
                         const distToSurface = rescueSurf.y - b.position.y;
@@ -2486,7 +2511,7 @@ export default class Game extends Phaser.Scene {
 
                 // --- Fix 3: Stuck-in-wall detector ---
                 // Havada çok uzun süre kaldıysa ve ilerleme yoksa (köşeye sıkışma) → game over
-                if (this.airTime > 150 && Math.abs(b.velocity.x) < 1.0 && !this.isGameOver) {
+                if (this.airTime > this.stuckAirMs && Math.abs(b.velocity.x) < 1.0 && !this.isGameOver) {
                     this.pendingFlips = 0;
                     this.handleGameOver();
                     return;
@@ -2501,7 +2526,7 @@ export default class Game extends Phaser.Scene {
 
         // Grounded state güncelle
         this.isGrounded = this.kinOnGround;
-        this.airTime = this.kinOnGround ? 0 : this.airTime + 1;
+        this.airTime = this.kinOnGround ? 0 : this.airTime + delta;
         this.audio.updateEngine({
             speed: this.kinVelX,
             accelerating: this.isAccelerating,

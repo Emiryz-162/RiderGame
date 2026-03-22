@@ -171,7 +171,7 @@ export default class Menu extends Phaser.Scene {
                 ghost.style.position = "absolute";
                 ghost.style.top = "0";
                 ghost.style.left = "0";
-                ghost.style.width = "280px";
+                ghost.style.width = "100%"; // Orijinal motor boyutunu kopyalar, mobilde taşmaz
                 ghost.style.height = "auto";
                 ghost.style.opacity = "0";
                 ghost.style.pointerEvents = "none";

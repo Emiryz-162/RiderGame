@@ -600,20 +600,33 @@ body::after {
 
 /* ── MOBILE RESPONSIVENESS ───────────── */
 @media screen and (max-width: 768px) {
-    .game-title       { font-size: 2.5rem; }
-    .score-container  { margin-top: 5vh; }
-    .moto-hero        { width: 180px; }
-    .moto-area        { top: 60.7%; }
-    .bottom-area      { padding-bottom: 24px; }
-    .play-button      { width: 90vw; margin-bottom: 5vh; }
-    .secondary-menu-btn { width: 90vw; }
-    .moto-select-btn { width: min(72vw, 320px); }
-    .play-button span { font-size: 2rem; }
-    #settings-btn     { top: 15px; right: 15px; }
-    #settings-btn .material-symbols-outlined { font-size: 2rem; }
-    #settings-modal, #skin-modal { width: 92vw; padding: 20px 16px 16px; }
-    .settings-title   { font-size: 13px; margin-bottom: 16px; }
-    .settings-label   { font-size: 11px; }
+    .game-title       { font-size: clamp(2rem, 8vw, 3rem); }
+    .score-container  { margin-top: clamp(2vh, 4vh, 6vh); }
+    .moto-hero        { width: clamp(120px, 40vw, 180px); }
+    .moto-area        { top: 52%; }
+    .bottom-area      { padding-bottom: 16px; gap: 8px; }
+    .play-button      { width: 85vw; margin-bottom: 1.5vh; padding: 2px; }
+    .play-button-inner{ padding: 0.6rem 1rem; }
+    .secondary-menu-btn { width: 85vw; padding: 10px 16px; font-size: 13px; }
+    .moto-select-btn { width: min(75vw, 300px); padding: 8px 16px; font-size: 11px; }
+    .play-button span { font-size: clamp(1.4rem, 6vw, 2.2rem); }
+    #settings-btn     { top: 12px; right: 12px; }
+    #settings-btn .material-symbols-outlined { font-size: 1.8rem; }
+    #settings-modal, #skin-modal { width: 94vw; padding: 16px 12px 12px; }
+    .settings-title   { font-size: 12px; margin-bottom: 12px; }
+    .settings-label   { font-size: 10px; }
+}
+
+/* Ekstra Kısa Ekranlara veya Yatay (Landscape) Modlara Özel */
+@media screen and (max-height: 650px) {
+    .score-container  { margin-top: 1vh; }
+    .moto-area        { top: 46%; }
+    .moto-hero        { width: 110px; }
+    .bottom-area      { gap: 4px; padding-bottom: 6px; }
+    .play-button      { margin-bottom: 4px; }
+    .play-button-inner{ padding: 0.4rem 1rem; }
+    .secondary-menu-btn { padding: 6px 12px; font-size: 11px; }
+    .moto-select-btn { padding: 5px 10px; font-size: 9px; }
 }
     </style>
 </head>
