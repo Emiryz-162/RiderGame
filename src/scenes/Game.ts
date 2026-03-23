@@ -93,6 +93,8 @@ export default class Game extends Phaser.Scene {
     private readonly terrainMaxY: number = 580;
     private nearZoom: number = 0.74;
     private farZoom: number = 0.48;
+    private minGameplayZoom: number = 0.48;
+    private speedZoomOutMax: number = 0.15;
     private readonly cameraLerp: number = 0.06;
     private readonly cameraBaseY: number = 500;
     private readonly cameraHeightRange: number = 700;
@@ -237,12 +239,16 @@ export default class Game extends Phaser.Scene {
         // Zoom = 0.42/0.28 → fiziksel piksel/oyun birimi = 0.42×DPR = 0.84 (DPR=2'de 1'in altı → bulanık).
         // Zoom = 0.56/0.38 → fiziksel piksel/oyun birimi = 0.56×2 = 1.12 → net render, yeterli görüş alanı.
         if (window.innerWidth <= 768) {
-            this.nearZoom = 0.56;
-            this.farZoom = 0.38;
+            this.nearZoom = 0.58;
+            this.farZoom = 0.5;
+            this.minGameplayZoom = 0.48;
+            this.speedZoomOutMax = 0.07;
         } else {
             // Desktop/Tablet Landscape: Normal zoom
             this.nearZoom = 0.74;
             this.farZoom = 0.48;
+            this.minGameplayZoom = 0.48;
+            this.speedZoomOutMax = 0.15;
         }
 
         // Ensure old terrain physics bodies are removed from world (Matter.js caches static bodies across scene restarts sometimes)
@@ -3139,9 +3145,9 @@ export default class Game extends Phaser.Scene {
 
         // Hıza göre zoom out — yüksek hızda daha geniş alan görünür
         const speedNorm = Phaser.Math.Clamp(this.kinVelX / this.maxGroundSpeed, 0, 1);
-        const speedZoomOut = speedNorm * speedNorm * 0.15;
+        const speedZoomOut = speedNorm * speedNorm * this.speedZoomOutMax;
         const altitudeZoom = Phaser.Math.Linear(this.nearZoom, this.farZoom, climbAmount);
-        let targetZoom = altitudeZoom - speedZoomOut;
+        let targetZoom = Math.max(this.minGameplayZoom, altitudeZoom - speedZoomOut);
 
 
         // Hız yüksekken kamera daha hızlı takip eder
