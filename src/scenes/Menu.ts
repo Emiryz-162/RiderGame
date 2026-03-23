@@ -36,7 +36,7 @@ export default class Menu extends Phaser.Scene {
         const motoHero = document.querySelector(".moto-hero") as HTMLImageElement | null;
         if (motoHero) {
             const skin = localStorage.getItem("selectedSkin") || "blue";
-            motoHero.src = `/assets/Motorcycles/${skin}.png?t=${Date.now()}`;
+            motoHero.src = `./assets/Motorcycles/${skin}.png?t=${Date.now()}`;
         }
 
         // Show UI layer

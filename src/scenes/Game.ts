@@ -26,8 +26,10 @@ export default class Game extends Phaser.Scene {
     private ghostPool: Phaser.GameObjects.Image[] = [];
     private ghostHistory: { x: number; y: number; angle: number }[] = [];
     private ghostFrameCounter: number = 0;
+    private lastGhostSampleMs: number = 0;
     private readonly GHOST_COUNT = 8;
-    private readonly GHOST_SAMPLE_EVERY = 3; // her 3 frame'de bir snapshot
+    private readonly GHOST_SAMPLE_EVERY = 3; // her 3 frame'de bir snapshot (frame-based fallback)
+    private readonly GHOST_SAMPLE_MS = 50;   // time-based: 50ms = ~3 frame @ 60fps
     private graphics!: Phaser.GameObjects.Graphics;
     private bgGraphics!: Phaser.GameObjects.Graphics;
     // Parallax background layers
@@ -166,7 +168,7 @@ export default class Game extends Phaser.Scene {
         if (this.textures.exists('motorcycle')) {
             this.textures.remove('motorcycle');
         }
-        this.load.image('motorcycle', `assets/Motorcycles/${skin}.png?t=${Date.now()}`);
+        this.load.image('motorcycle', `./assets/Motorcycles/${skin}.png?t=${Date.now()}`);
     }
 
     create(data?: { mode?: "tutorial" }) {
@@ -197,6 +199,7 @@ export default class Game extends Phaser.Scene {
         this.boostGroup = [];
         this.ghostHistory = [];
         this.ghostFrameCounter = 0;
+        this.lastGhostSampleMs = 0;
         this.ghostPool = [];
         this.descentAllowance = 0;
         this.lastChunkEndSlope = 0;
@@ -219,10 +222,11 @@ export default class Game extends Phaser.Scene {
         this.parkourState = 'FLAT';
 
         // --- DYNAMIC CAMERA SCALING FOR MOBILE ---
+        // Zoom = 0.42/0.28 → fiziksel piksel/oyun birimi = 0.42×DPR = 0.84 (DPR=2'de 1'in altı → bulanık).
+        // Zoom = 0.56/0.38 → fiziksel piksel/oyun birimi = 0.56×2 = 1.12 → net render, yeterli görüş alanı.
         if (window.innerWidth <= 768) {
-            // Mobile (Portrait typical): Pull camera back significantly
-            this.nearZoom = 0.42;
-            this.farZoom = 0.28;
+            this.nearZoom = 0.56;
+            this.farZoom = 0.38;
         } else {
             // Desktop/Tablet Landscape: Normal zoom
             this.nearZoom = 0.74;
@@ -245,9 +249,11 @@ export default class Game extends Phaser.Scene {
         // Ensure physics is running if it was paused previously
         this.matter.world.resume();
 
-        // Stiffen the physics engine solvers to prevent the heavy wheeled body from sinking into the static ground
-        this.matter.world.engine.positionIterations = 18;
-        this.matter.world.engine.velocityIterations = 12;
+        // Stiffen the physics engine solvers to prevent the heavy wheeled body from sinking into the static ground.
+        // Mobilede daha düşük iterasyon — aynı fizik kalitesi, yarı GPU yükü.
+        const isMobilePhysics = window.innerWidth <= 768;
+        this.matter.world.engine.positionIterations = isMobilePhysics ? 10 : 18;
+        this.matter.world.engine.velocityIterations = isMobilePhysics ? 6 : 12;
         this.matter.world.engine.constraintIterations = 3;
 
         // Zoom out camera slightly so player can see more of the upcoming track
@@ -397,6 +403,7 @@ export default class Game extends Phaser.Scene {
         const rockColors = [0x0a3b80, 0x13509d, 0x0a2b63, 0x1a66c4]; // Slightly brighter blue shades
 
         // Pre-build multiple rock patterns once. No runtime generation.
+        const isMobileRocks = window.innerWidth <= 768; // Mobilede 2 facet (4 yerine) — %50 az draw call
         for (let i = 0; i < this.rockPatternCount; i++) {
             let rocksInPattern: { x: number, h: number, w: number, baseColor: number, polys: { colorOffset: number, points: { nx: number, ny: number }[] }[] }[] = [];
             let rx = 0;
@@ -416,13 +423,14 @@ export default class Game extends Phaser.Scene {
                 const v2 = { nx: 0.6 + Math.random() * 0.1, ny: 0.3 + Math.random() * 0.2 };
                 const bottomCenter = { nx: 0.45 + Math.random() * 0.1, ny: -1.2 };
 
-                // Left facet (brightest)
+                // Left facet (brightest) — her zaman
                 polys.push({ colorOffset: 1.3, points: [bL, bottomCenter, v1, tL] });
-                // Top-mid facet
-                polys.push({ colorOffset: 1.15, points: [tL, v1, v2, tR] });
-                // Mid-bottom facet
-                polys.push({ colorOffset: 0.95, points: [v1, bottomCenter, v2] });
-                // Right facet (shadow)
+                if (!isMobileRocks) {
+                    // Top-mid ve mid-bottom facet — sadece masaüstü
+                    polys.push({ colorOffset: 1.15, points: [tL, v1, v2, tR] });
+                    polys.push({ colorOffset: 0.95, points: [v1, bottomCenter, v2] });
+                }
+                // Right facet (shadow) — her zaman
                 polys.push({ colorOffset: 0.65, points: [bottomCenter, bR, tR, v2] });
 
                 rocksInPattern.push({
@@ -1994,7 +2002,7 @@ export default class Game extends Phaser.Scene {
         };
         const bc = this.bgCurrentColor;
 
-        const skySteps = 8;
+        const skySteps = this.scale.width <= 768 ? 4 : 8; // Mobilede 4 strip yeterli
         for (let i = 0; i < skySteps; i++) {
             const t = i / skySteps;
             // Gökyüzü: tepeden ufka doğru koyudan açığa, hafif soğuk/mavi hue
@@ -2096,8 +2104,9 @@ export default class Game extends Phaser.Scene {
         // Hız oranı: 0.55'in altında ghost yok, üstünde kademeli beliriyor
         const ghostSpeedRatio = Phaser.Math.Clamp((this.kinVelX / this.maxGroundSpeed - 0.28) / 0.52, 0, 1);
         if (!this.isGameOver) {
-            this.ghostFrameCounter++;
-            if (this.ghostFrameCounter % this.GHOST_SAMPLE_EVERY === 0) {
+            const nowMs = this.time.now;
+            if (nowMs - this.lastGhostSampleMs >= this.GHOST_SAMPLE_MS) {
+                this.lastGhostSampleMs = nowMs;
                 this.ghostHistory.unshift({
                     x: this.motorcycleSprite.x,
                     y: this.motorcycleSprite.y,
@@ -2183,12 +2192,13 @@ export default class Game extends Phaser.Scene {
                 }
             }
         };
-        // FAR: en koyu, soğuk (hafif mavi hue shift)
+        // FAR: her zaman çizilir
         drawLayerWorld(this.bgMountains, 0.06, makeBgColor(bc, 0.30, 0.82, 0.96, 1.22), 0.32);
-        // MID: orta ton, nötr
-        drawLayerWorld(this.bgMidLayer,  0.15, makeBgColor(bc, 0.50, 1.00, 1.00, 1.00), 0.52);
-        // NEAR: en parlak, hafif sıcak (hafif kırmızı/yeşil hue shift)
-        drawLayerWorld(this.bgNearLayer, 0.30, makeBgColor(bc, 0.70, 1.16, 1.04, 0.88), 0.76);
+        // MID + NEAR: mobilede atlanır — hızlı geçişte fark edilmez, ama draw call'ları yarıya indirir
+        if (this.scale.width > 768) {
+            drawLayerWorld(this.bgMidLayer,  0.15, makeBgColor(bc, 0.50, 1.00, 1.00, 1.00), 0.52);
+            drawLayerWorld(this.bgNearLayer, 0.30, makeBgColor(bc, 0.70, 1.16, 1.04, 0.88), 0.76);
+        }
 
         // --- LAYER 4: Bottom Parallax Rocks (Foreground to the void fill, drawn in this.graphics) ---
         const rockSpeed = this.rockParallaxSpeed; // Keep speed shared with recycling logic
@@ -2270,9 +2280,12 @@ export default class Game extends Phaser.Scene {
         };
 
         // Neon glow: soft outer bloom + bright tight core
+        // Mobilede 30px dış bloom pass'ı atlanır (neredeyse görünmez, ama 1/3 çizim maliyeti)
         const roadNeon = 0xd1007a; // purplish red
-        this.graphics.lineStyle(30, roadNeon, 0.12); // wide soft glow
-        drawContinuousPath();
+        if (this.scale.width > 768) {
+            this.graphics.lineStyle(30, roadNeon, 0.12); // wide soft glow (masaüstü only)
+            drawContinuousPath();
+        }
         this.graphics.lineStyle(14, roadNeon, 0.7);   // mid bloom
         drawContinuousPath();
         this.graphics.lineStyle(6, 0xffffff, 1);      // bright white core
@@ -2310,10 +2323,10 @@ export default class Game extends Phaser.Scene {
 
     update(time: number, delta: number) {
 
-        // Normalize to 60 fps units. Cap at 2 (= 30 fps) so a slow frame never
-        // causes the bike to jump more than two steps forward — below 30 fps the
+        // Normalize to 60 fps units. Cap at 4 (= 15 fps) so a slow frame never
+        // causes the bike to jump too far forward — below 15 fps the
         // simulation slows down gracefully instead of teleporting.
-        const dt = Phaser.Math.Clamp(delta / 16.6667, 0, 2);
+        const dt = Phaser.Math.Clamp(delta / 16.6667, 0, 4);
         this.currentDt = dt;
 
         // --- Background color transition ---
@@ -2674,8 +2687,9 @@ export default class Game extends Phaser.Scene {
             }
         }
 
-        // Uzakta kalan terrain temizle
-        while (this.terrainGroup.length > 2200) {
+        // Uzakta kalan terrain temizle — mobilede 600 segment yeterli (arka terrain görünmez)
+        const maxTerrainSegments = this.scale.width <= 768 ? 600 : 2200;
+        while (this.terrainGroup.length > maxTerrainSegments) {
             const oldTerrain = this.terrainGroup.shift();
             if (oldTerrain) this.matter.world.remove(oldTerrain.body);
         }
@@ -2970,7 +2984,7 @@ export default class Game extends Phaser.Scene {
         const W = this.scale.width;
         const H = this.scale.height;
         const t = this.time.now;
-        const lineCount = Math.round(6 + alpha * 16);
+        const lineCount = Math.round(6 + alpha * (this.scale.width <= 768 ? 8 : 16)); // Mobilede yarıya indirildi
 
         for (let i = 0; i < lineCount; i++) {
             const seed = i * 137.508;
