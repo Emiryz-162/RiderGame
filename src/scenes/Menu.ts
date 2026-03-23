@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { getAudioManager } from "../audio";
+import { getMotorcycleAssetUrl } from "../assetUrls";
 
 export default class Menu extends Phaser.Scene {
     private score: number = 0;
@@ -36,7 +37,7 @@ export default class Menu extends Phaser.Scene {
         const motoHero = document.querySelector(".moto-hero") as HTMLImageElement | null;
         if (motoHero) {
             const skin = localStorage.getItem("selectedSkin") || "blue";
-            motoHero.src = `./assets/Motorcycles/${skin}.png?t=${Date.now()}`;
+            motoHero.src = getMotorcycleAssetUrl(skin);
         }
 
         // Show UI layer

@@ -1,4 +1,5 @@
 import { getSettings, SETTINGS_CHANGED_EVENT, UI_SOUND_EVENT, type Settings } from "./settings";
+import { getAssetUrl } from "./assetUrls";
 
 type MusicMode = "menu" | "game";
 
@@ -56,7 +57,7 @@ class GameAudioManager {
         this.musicMode = mode;
         this.ensureContext();
         if (!this.bgMusic && typeof window !== "undefined") {
-            this.bgMusic = new Audio("./assets/BgMusic.mp3");
+            this.bgMusic = new Audio(getAssetUrl("assets/BgMusic.mp3"));
             this.bgMusic.loop = true;
             this.bgMusic.volume = 0.4;
         }

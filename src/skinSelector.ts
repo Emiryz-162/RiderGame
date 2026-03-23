@@ -1,11 +1,6 @@
+import { DEFAULT_MOTORCYCLE_SKIN, getMotorcycleAssetUrl, normalizeMotorcycleSkinKey } from "./assetUrls";
+
 const SKIN_KEY = 'selectedSkin';
-const DEFAULT_SKIN = 'blue';
-const SKIN_KEY_MAP: Record<string, string> = {
-    'motorcycle_blue': 'blue',
-    'motorcycle_brown': 'brown',
-    'motorcycle_red': 'red',
-    'motorcycle_neon_purple': 'purple',
-};
 
 const SKIN_GLOW: Record<string, { drop: string; bg: string }> = {
     'blue':   { drop: 'rgba(0, 180, 255, 0.45)',   bg: 'rgba(0, 200, 255, 0.22)' },
@@ -15,22 +10,20 @@ const SKIN_GLOW: Record<string, { drop: string; bg: string }> = {
 };
 
 function getSelectedSkin(): string {
-    let skin = localStorage.getItem(SKIN_KEY) || DEFAULT_SKIN;
-    if (SKIN_KEY_MAP[skin]) {
-        skin = SKIN_KEY_MAP[skin];
-        localStorage.setItem(SKIN_KEY, skin);
-    }
+    const skin = normalizeMotorcycleSkinKey(localStorage.getItem(SKIN_KEY) || DEFAULT_MOTORCYCLE_SKIN);
+    localStorage.setItem(SKIN_KEY, skin);
     return skin;
 }
 
 export function applySelectedSkin(skinKey: string): void {
-    localStorage.setItem(SKIN_KEY, skinKey);
+    const normalizedSkin = normalizeMotorcycleSkinKey(skinKey);
+    localStorage.setItem(SKIN_KEY, normalizedSkin);
     document.querySelectorAll<HTMLElement>('.skin-row').forEach(row => {
-        row.classList.toggle('selected', row.dataset.skin === skinKey);
+        row.classList.toggle('selected', row.dataset.skin === normalizedSkin);
     });
     const hero = document.querySelector<HTMLImageElement>('.moto-hero');
-    if (hero) hero.src = `/assets/Motorcycles/${skinKey}.png?t=${Date.now()}`;
-    const glow = SKIN_GLOW[skinKey] || SKIN_GLOW['blue'];
+    if (hero) hero.src = getMotorcycleAssetUrl(normalizedSkin);
+    const glow = SKIN_GLOW[normalizedSkin] || SKIN_GLOW['blue'];
     document.documentElement.style.setProperty('--moto-glow-drop', glow.drop);
     document.documentElement.style.setProperty('--moto-glow-bg', glow.bg);
 }
@@ -47,6 +40,11 @@ export function initSkinSelector(): void {
     motoSelectBtn?.addEventListener('click', open);
     skinOverlay?.addEventListener('click', close);
     skinClose?.addEventListener('click', close);
+
+    document.querySelectorAll<HTMLImageElement>('.skin-row img').forEach((img) => {
+        const skinKey = img.closest<HTMLElement>('.skin-row')?.dataset.skin;
+        if (skinKey) img.src = getMotorcycleAssetUrl(skinKey);
+    });
 
     document.querySelectorAll<HTMLElement>('.skin-row').forEach(row => {
         row.addEventListener('click', () => { if (row.dataset.skin) applySelectedSkin(row.dataset.skin); });

@@ -5,6 +5,26 @@
                 "url": "assets/FufuSuperDino.png",
                 "type": "image",
                 "key": "FufuSuperDino"
+            },
+            {
+                "url": "assets/Motorcycles/blue.png",
+                "type": "image",
+                "key": "motorcycle_blue"
+            },
+            {
+                "url": "assets/Motorcycles/brown.png",
+                "type": "image",
+                "key": "motorcycle_brown"
+            },
+            {
+                "url": "assets/Motorcycles/red.png",
+                "type": "image",
+                "key": "motorcycle_red"
+            },
+            {
+                "url": "assets/Motorcycles/purple.png",
+                "type": "image",
+                "key": "motorcycle_purple"
             }
         ]
     },

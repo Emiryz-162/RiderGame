@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { getAssetUrl } from "../assetUrls";
 
 export default class Boot extends Phaser.Scene {
 
@@ -7,7 +8,7 @@ export default class Boot extends Phaser.Scene {
     }
 
     preload() {
-        // We will load any necessary assets here later, but for now we draw shapes
+        this.load.pack("game-pack", getAssetUrl("assets/asset-pack.json"));
     }
 
     create() {

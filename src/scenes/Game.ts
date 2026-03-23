@@ -1,5 +1,6 @@
 import Phaser from "phaser";
 import { getAudioManager } from "../audio";
+import { getMotorcycleTextureKey } from "../assetUrls";
 
 export default class Game extends Phaser.Scene {
 
@@ -89,6 +90,13 @@ export default class Game extends Phaser.Scene {
     private readonly cameraBaseY: number = 500;
     private readonly cameraHeightRange: number = 700;
     private readonly cameraHighAltitudeDownOffset: number = 230;
+    // Kinematic -> Matter geçişi her cihazda aynı noktada olsun diye 60 Hz bazlı tek adım kullanılır.
+    private readonly fixedPhysicsStepDt: number = 1;
+    // Launch anında gövdeyi zeminden ayırıp ilk birkaç fizik adımında
+    // yatay momentumu korur; solver farklarından doğan sahte hız değişimini engeller.
+    private readonly airLaunchClearance: number = 6;
+    private readonly airLaunchLockDurationMs: number = 90;
+    private airLaunchLockMs: number = 0;
     // Smoothed camera scroll — lerped toward target each frame to avoid snapping
     private camSmoothX: number = 0;
     private camSmoothY: number = 0;
@@ -154,21 +162,12 @@ export default class Game extends Phaser.Scene {
     }
 
     preload() {
-        const keyMap: Record<string, string> = {
-            'motorcycle_blue': 'blue',
-            'motorcycle_brown': 'brown',
-            'motorcycle_red': 'red',
-            'motorcycle_neon_purple': 'purple',
-        };
-        let skin = localStorage.getItem('selectedSkin') || 'blue';
-        if (keyMap[skin]) {
-            skin = keyMap[skin];
-            localStorage.setItem('selectedSkin', skin);
-        }
-        if (this.textures.exists('motorcycle')) {
-            this.textures.remove('motorcycle');
-        }
-        this.load.image('motorcycle', `./assets/Motorcycles/${skin}.png?t=${Date.now()}`);
+        // Motorcycle textures are preloaded in Boot via asset-pack.json.
+    }
+
+    private getSelectedMotorcycleTextureKey(): string {
+        const desiredKey = getMotorcycleTextureKey(localStorage.getItem("selectedSkin"));
+        return this.textures.exists(desiredKey) ? desiredKey : "motorcycle_blue";
     }
 
     create(data?: { mode?: "tutorial" }) {
@@ -216,6 +215,7 @@ export default class Game extends Phaser.Scene {
         this.visualY = 0;
         this.visualInitialized = false;
         this.currentDt = 1;
+        this.airLaunchLockMs = 0;
         this.lastGroundVelX = this.kinVelX;
         this.lastGroundVelY = 0;
 
@@ -249,11 +249,11 @@ export default class Game extends Phaser.Scene {
         // Ensure physics is running if it was paused previously
         this.matter.world.resume();
 
-        // Stiffen the physics engine solvers to prevent the heavy wheeled body from sinking into the static ground.
-        // Mobilede daha düşük iterasyon — aynı fizik kalitesi, yarı GPU yükü.
-        const isMobilePhysics = window.innerWidth <= 768;
-        this.matter.world.engine.positionIterations = isMobilePhysics ? 10 : 18;
-        this.matter.world.engine.velocityIterations = isMobilePhysics ? 6 : 12;
+        // Solver ayarlarını cihazdan bağımsız tut.
+        // Farklı iterasyon sayıları launch anında desktop'ta hız kazanımı,
+        // mobilde ise hız kaybı üretiyordu.
+        this.matter.world.engine.positionIterations = 12;
+        this.matter.world.engine.velocityIterations = 8;
         this.matter.world.engine.constraintIterations = 3;
 
         // Zoom out camera slightly so player can see more of the upcoming track
@@ -498,15 +498,17 @@ export default class Game extends Phaser.Scene {
         this.createPlayer();
         uiCamera.ignore(this.player);
 
+        const motorcycleTextureKey = this.getSelectedMotorcycleTextureKey();
+
         // Motorcycle sprite (replaces procedural neon drawing)
-        this.motorcycleSprite = this.add.image(200, 465, 'motorcycle');
+        this.motorcycleSprite = this.add.image(200, 465, motorcycleTextureKey);
         this.motorcycleSprite.setDepth(11);
         this.motorcycleSprite.setScale(0.36);
         uiCamera.ignore(this.motorcycleSprite);
 
         // Ghost trail pool — motor klonları, arkada kaybolarak trail oluşturur
         for (let i = 0; i < this.GHOST_COUNT; i++) {
-            const g = this.add.image(0, 0, 'motorcycle');
+            const g = this.add.image(0, 0, motorcycleTextureKey);
             g.setScale(0.36);
             g.setAlpha(0);
             g.setDepth(10.5 - i * 0.05);
@@ -1756,15 +1758,22 @@ export default class Game extends Phaser.Scene {
         // Yüzey hızını koru ama yukarı yönlü launch bileşenini bastır.
         // Böylece araç aynı hız hissini taşır, fakat gereksiz uzun havada kalmaz.
         const launch = this.computeLaunchVelocity(this.kinVelX, this.kinAngle);
+        const launchNormalX = Math.sin(this.kinAngle);
+        const launchNormalY = -Math.cos(this.kinAngle);
+        const detachedX = this.kinX + launchNormalX * this.airLaunchClearance;
+        const detachedY = this.kinY + launchNormalY * this.airLaunchClearance;
 
         this.groundKinVelXAtLaunch = launch.vx;
+        this.airLaunchLockMs = this.airLaunchLockDurationMs;
 
         this.kinOnGround = false;
         body.ignoreGravity = false;
-        MatterLib.Body.setPosition(body, { x: this.kinX, y: this.kinY });
+        MatterLib.Body.setPosition(body, { x: detachedX, y: detachedY });
         MatterLib.Body.setAngle(body, this.kinAngle);
         MatterLib.Body.setVelocity(body, { x: launch.vx, y: launch.vy });
         MatterLib.Body.setAngularVelocity(body, this.kinAngularVel);
+        this.kinX = detachedX;
+        this.kinY = detachedY;
         this.kinVelX = launch.speed;
     }
 
@@ -2441,9 +2450,12 @@ export default class Game extends Phaser.Scene {
                     const groundTargetY = this.getIdealKinematicTarget(this.kinX, centerSurf.angle);
 
                     // Olası bir uçuş senaryosunda yola devam edilip edilmeyeceğini öngörüyoruz
-                    // Terrain açısını kullan (kinAngle değil) — kinAngle lag'i dik tırmanışta false launch yaratıyordu
+                    // Terrain açısını kullan (kinAngle değil) — kinAngle lag'i dik tırmanışta false launch yaratıyordu.
+                    // Burada render dt değil sabit fizik adımı kullanılır; aksi halde
+                    // yüksek FPS'te geç, düşük FPS'te erken launch tetiklenip yatay hız değişiyordu.
+                    const launchStepDt = this.fixedPhysicsStepDt;
                     const expectedVy = Math.sin(centerSurf.angle) * this.kinVelX;
-                    const flightY = oldY + expectedVy * dt;
+                    const projectedFlightY = oldY + expectedVy * launchStepDt;
 
                     // Rampa Tepe Noktası (Crest) Tespiti:
                     // Terrain açısı farkını kullan (bike açısı değil) — tırmanış sırasında false crest önler
@@ -2473,7 +2485,7 @@ export default class Game extends Phaser.Scene {
                     const isOnSteepUphill = steepUphillAngle < -0.12;
 
                     // Eğer yer fiziksel menzilden (+launchGap) aşağıda kalıyorsa veya yokuş ucundan fırlıyorsak...
-                    if (!shouldStickToSteepClimb && !isOnSteepUphill && ((groundTargetY > oldY + expectedVy * dt + launchGap && this.kinVelX > 7) || isCrestingHill || isSharpPeak)) {
+                    if (!shouldStickToSteepClimb && !isOnSteepUphill && ((groundTargetY > projectedFlightY + launchGap && this.kinVelX > 7) || isCrestingHill || isSharpPeak)) {
                         if (dt > 0) {
                             this.lastGroundVelX = (this.kinX - prevKinX) / dt;
                             this.lastGroundVelY = (groundTargetY - prevKinY) / dt;
@@ -2482,7 +2494,7 @@ export default class Game extends Phaser.Scene {
 
                         // Zıplama (hop) hatasını engellemek için arabanın Y eksenini doğal uçuş yörüngesinde (beklenen) konumlandır.
                         // Önceki hatamız kinY'yi tam olarak 'oldY'de dondurmaktı, bu da yukarı uçarken 1 kareliğine aracı dümdüz yatayda sıkıştırıyordu.
-                        this.kinY = oldY + launchPreview.vy * dt;
+                        this.kinY = oldY + launchPreview.vy * launchStepDt;
 
                         // Uçuş sırasında momentum otomatik olarak leaveGroundIntoAir içindeki kinAngle'dan alınır.
 
@@ -2525,6 +2537,7 @@ export default class Game extends Phaser.Scene {
             } else {
                 // Havada tamamen Matter fizik çalışır.
                 if (b.ignoreGravity) b.ignoreGravity = false;
+                this.airLaunchLockMs = Math.max(0, this.airLaunchLockMs - delta);
 
                 // --- Fix 1: Collision angular velocity spike dampening ---
                 // Köşeye çarpınca oluşan ani yüksek spin'i hemen kıs (lerp yetemez)
@@ -2533,19 +2546,18 @@ export default class Game extends Phaser.Scene {
                     MatterLib.Body.setAngularVelocity(b, Math.sign(b.angularVelocity) * maxAirSpin);
                 }
 
-                // --- Fix 1b: Launch impulse clamp ---
-                // groundKinVelXAtLaunch = zemindeki gerçek kinVelX. Havada bunun üzerine çıkmasını engelle.
-                // Hem hızı hem pozisyonu düzelt ki kamera da sıçramasın.
-                if (b.velocity.x > this.groundKinVelXAtLaunch) {
-                    const overshoot = b.velocity.x - this.groundKinVelXAtLaunch;
-                    MatterLib.Body.setPosition(b, { x: b.position.x - overshoot, y: b.position.y });
+                if (this.airLaunchLockMs > 0) {
                     MatterLib.Body.setVelocity(b, { x: this.groundKinVelXAtLaunch, y: b.velocity.y });
-                }
+                } else {
+                    // Launch sonrasında solver/temas kaynaklı sahte hız artışı kalmasın.
+                    if (b.velocity.x > this.groundKinVelXAtLaunch) {
+                        MatterLib.Body.setVelocity(b, { x: this.groundKinVelXAtLaunch, y: b.velocity.y });
+                    }
 
-                // --- Fix 2: Backwards velocity clamp + dik yokuş kurtarma ---
-                // Motor daima sağa ilerler — dik duvara çarpma impulsu geriye harekete yol açmamalı.
-                if (b.velocity.x < 0) {
-                    MatterLib.Body.setVelocity(b, { x: 0, y: b.velocity.y });
+                    // Motor daima sağa ilerler — dik duvara çarpma impulsu geriye harekete yol açmamalı.
+                    if (b.velocity.x < 0) {
+                        MatterLib.Body.setVelocity(b, { x: 0, y: b.velocity.y });
+                    }
                 }
 
                 // Dik yokuş kenarına sıkışma kurtarma:
