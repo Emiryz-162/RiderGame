@@ -6,6 +6,11 @@ import { initSettings } from "./settings";
 import { getAudioManager } from "./audio";
 import { initSkinSelector } from "./skinSelector";
 
+const isMobileDevice = window.matchMedia("(pointer: coarse)").matches;
+const renderResolution = isMobileDevice
+	? Math.min(window.devicePixelRatio || 1, 1.5)
+	: (window.devicePixelRatio || 1);
+
 const config: Phaser.Types.Core.GameConfig = {
 	type: Phaser.AUTO,
 	width: window.innerWidth,
@@ -14,9 +19,13 @@ const config: Phaser.Types.Core.GameConfig = {
 	parent: "game-container",
 	// Render at the device's native pixel density (devicePixelRatio = 2 or 3 on Retina/mobile).
 	// Without this the canvas is stretched from CSS pixels → blurry on high-DPI screens.
-	resolution: window.devicePixelRatio,
+	resolution: renderResolution,
 	scale: {
 		mode: Phaser.Scale.RESIZE,
+	},
+	fps: {
+		target: 120,
+		limit: 120,
 	},
 	physics: {
 		default: 'matter',

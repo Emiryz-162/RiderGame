@@ -20,6 +20,8 @@ export default class Game extends Phaser.Scene {
     // Generation
     private lastTerrainPoint: { x: number, y: number } = { x: 0, y: 500 };
     private terrainGroup: any[] = []; // Store terrain bodies {body, width}
+    private terrainSurfaceHintIndex: number = 0;
+    private visibleTerrainBuffer: any[] = [];
     private gemGroup: any[] = []; // Store gem bodies
 
     // Visuals
@@ -73,6 +75,11 @@ export default class Game extends Phaser.Scene {
     private distanceText!: Phaser.GameObjects.Text;
     private speedometerGfx!: Phaser.GameObjects.Graphics;
     private speedLabel!: Phaser.GameObjects.Text;
+    private displayedScore: number = -1;
+    private displayedDistance: number = -1;
+    private displayedSpeedKmh: number = -1;
+    private hudLayoutWidth: number = 0;
+    private hudLayoutHeight: number = 0;
     private distanceScore: number = 0;
     private speedBonusScore: number = 0;
     private comboWindowMs: number = 0;
@@ -188,6 +195,11 @@ export default class Game extends Phaser.Scene {
         this.lastAirAngle = 0;
         this.wasAirborne = false;
         this.pendingFlips = 0;
+        this.displayedScore = -1;
+        this.displayedDistance = -1;
+        this.displayedSpeedKmh = -1;
+        this.hudLayoutWidth = 0;
+        this.hudLayoutHeight = 0;
         this.distanceScore = 0;
         this.speedBonusScore = 0;
         this.comboWindowMs = 0;
@@ -238,6 +250,8 @@ export default class Game extends Phaser.Scene {
             this.terrainGroup.forEach(t => this.matter.world.remove(t.body));
         }
         this.terrainGroup = [];
+        this.terrainSurfaceHintIndex = 0;
+        this.visibleTerrainBuffer = [];
 
         if (this.gemGroup && this.gemGroup.length > 0) {
             this.gemGroup.forEach(g => this.matter.world.remove(g));
@@ -1486,7 +1500,12 @@ export default class Game extends Phaser.Scene {
 
         this.matter.world.add(body);
 
-        this.terrainGroup.push({ body, length, thickness, isLine: true, p1, p2 });
+        const minX = Math.min(p1.x, p2.x);
+        const maxX = Math.max(p1.x, p2.x);
+        const minY = Math.min(p1.y, p2.y);
+        const maxY = Math.max(p1.y, p2.y);
+
+        this.terrainGroup.push({ body, length, thickness, isLine: true, p1, p2, minX, maxX, minY, maxY, angle });
     }
 
     applyChunkEntryContinuity(points: Phaser.Math.Vector2[]) {
@@ -1553,60 +1572,129 @@ export default class Game extends Phaser.Scene {
         this.lastChunkEndSlope = Phaser.Math.Clamp(slope, -0.7, 0.7);
     }
 
+    private findFirstTerrainIndexForX(x: number): number {
+        let low = 0;
+        let high = this.terrainGroup.length - 1;
+        let result = this.terrainGroup.length;
+
+        while (low <= high) {
+            const mid = (low + high) >> 1;
+            const terrain = this.terrainGroup[mid];
+            const maxX = terrain?.maxX ?? Number.NEGATIVE_INFINITY;
+
+            if (maxX >= x) {
+                result = mid;
+                high = mid - 1;
+            } else {
+                low = mid + 1;
+            }
+        }
+
+        return result;
+    }
+
+    private collectVisibleTerrain(minX: number, maxX: number, minY: number, maxY: number): any[] {
+        this.visibleTerrainBuffer.length = 0;
+
+        const startIndex = this.findFirstTerrainIndexForX(minX);
+        for (let i = startIndex; i < this.terrainGroup.length; i++) {
+            const terrain = this.terrainGroup[i];
+            if (!terrain?.isLine || !terrain.p1 || !terrain.p2) continue;
+            if (terrain.minX > maxX) break;
+            if (terrain.maxX < minX) continue;
+            if (terrain.minY > maxY || terrain.maxY < minY) continue;
+
+            this.visibleTerrainBuffer.push(terrain);
+        }
+
+        return this.visibleTerrainBuffer;
+    }
+
+    private getCameraViewBounds() {
+        const cam = this.cameras.main;
+        const zoom = cam.zoom;
+        const width = this.scale.width / zoom;
+        const height = this.scale.height / zoom;
+        const offX = -(width - this.scale.width) / 2;
+        const offY = -(height - this.scale.height) / 2;
+        const left = cam.scrollX + offX;
+        const top = cam.scrollY + offY;
+
+        return {
+            camX: cam.scrollX,
+            camY: cam.scrollY,
+            zoom,
+            width,
+            height,
+            offX,
+            offY,
+            left,
+            right: left + width,
+            top,
+            bottom: top + height,
+        };
+    }
+
     // Belirli bir x koordinatındaki terrain yüzeyini ve açısını döndürür.
     // Boşluk (gap) varsa null döndürür.
     private getTerrainSurfaceAt(x: number): { y: number, angle: number } | null {
-        let bestY: number | null = null;
-        let bestAngle: number = 0;
+        if (this.terrainGroup.length === 0) return null;
 
-        // Collect all matching segments for blending at overlaps
-        const hits: { y: number, angle: number, weight: number }[] = [];
+        const startIndex = this.findFirstTerrainIndexForX(x);
+        if (startIndex >= this.terrainGroup.length) return null;
 
-        for (const terrain of this.terrainGroup) {
-            if (!terrain.isLine || !terrain.p1 || !terrain.p2) continue;
+        let bestY = Number.POSITIVE_INFINITY;
+        let firstHitIndex = -1;
+
+        for (let i = startIndex; i < this.terrainGroup.length; i++) {
+            const terrain = this.terrainGroup[i];
+            if (!terrain?.isLine || !terrain.p1 || !terrain.p2) continue;
+            if (terrain.minX > x) break;
+            if (terrain.maxX < x) continue;
+
             const x1 = terrain.p1.x;
             const x2 = terrain.p2.x;
-            const minX = Math.min(x1, x2);
-            const maxX = Math.max(x1, x2);
-            if (x < minX || x > maxX) continue;
-
             const t = (x2 === x1) ? 0 : (x - x1) / (x2 - x1);
             const y = terrain.p1.y + t * (terrain.p2.y - terrain.p1.y);
-            const angle = Math.atan2(terrain.p2.y - terrain.p1.y, terrain.p2.x - terrain.p1.x);
 
-            // Weight by proximity to segment center (smoother at edges/seams)
-            const segLen = maxX - minX;
-            const distFromEdge = Math.min(x - minX, maxX - x);
-            const edgeBlend = segLen > 0 ? Math.min(distFromEdge / Math.min(segLen * 0.15, 20), 1) : 1;
-
-            hits.push({ y, angle, weight: edgeBlend });
+            if (y < bestY) bestY = y;
+            if (firstHitIndex === -1) firstHitIndex = i;
         }
 
-        if (hits.length === 0) return null;
+        if (firstHitIndex === -1) return null;
 
-        if (hits.length === 1) {
-            return { y: hits[0].y, angle: hits[0].angle };
-        }
-
-        // Use highest surface (lowest y) for position, but blend angles
-        hits.sort((a, b) => a.y - b.y);
-        bestY = hits[0].y;
-
-        // Weighted angle blend across overlapping segments
         let totalWeight = 0;
         let sinSum = 0;
         let cosSum = 0;
-        for (const h of hits) {
-            // Only blend segments that are close to the best Y (within threshold)
-            if (h.y - bestY > 5) continue;
-            const w = h.weight + 0.01; // small epsilon to avoid zero
-            sinSum += Math.sin(h.angle) * w;
-            cosSum += Math.cos(h.angle) * w;
-            totalWeight += w;
-        }
-        bestAngle = Math.atan2(sinSum / totalWeight, cosSum / totalWeight);
 
-        return { y: bestY, angle: bestAngle };
+        for (let i = firstHitIndex; i < this.terrainGroup.length; i++) {
+            const terrain = this.terrainGroup[i];
+            if (!terrain?.isLine || !terrain.p1 || !terrain.p2) continue;
+            if (terrain.minX > x) break;
+            if (terrain.maxX < x) continue;
+
+            const x1 = terrain.p1.x;
+            const x2 = terrain.p2.x;
+            const t = (x2 === x1) ? 0 : (x - x1) / (x2 - x1);
+            const y = terrain.p1.y + t * (terrain.p2.y - terrain.p1.y);
+            if (y - bestY > 5) continue;
+
+            const segLen = terrain.maxX - terrain.minX;
+            const distFromEdge = Math.min(x - terrain.minX, terrain.maxX - x);
+            const edgeBlend = segLen > 0 ? Math.min(distFromEdge / Math.min(segLen * 0.15, 20), 1) : 1;
+            const weight = edgeBlend + 0.01;
+
+            sinSum += Math.sin(terrain.angle) * weight;
+            cosSum += Math.cos(terrain.angle) * weight;
+            totalWeight += weight;
+        }
+
+        this.terrainSurfaceHintIndex = firstHitIndex;
+
+        return {
+            y: bestY,
+            angle: totalWeight > 0 ? Math.atan2(sinSum / totalWeight, cosSum / totalWeight) : this.terrainGroup[firstHitIndex].angle,
+        };
     }
 
     private rotateLocal(v: Phaser.Math.Vector2, angle: number): Phaser.Math.Vector2 {
@@ -1980,20 +2068,21 @@ export default class Game extends Phaser.Scene {
         // === DRAW RIDER-STYLE PARALLAX BACKGROUND ===
         this.bgGraphics.clear();
 
-        const camX = this.cameras.main.scrollX;
-        const camY = this.cameras.main.scrollY;
-        const zoom = this.cameras.main.zoom;
-        // Divide by zoom so the background fills the full visible zoomed-out viewport
-        const W = this.scale.width / zoom;
-        const H = this.scale.height / zoom;
-        // Camera zoom is applied from canvas center, so (0,0) appears offset toward center.
-        // Compensate by starting all draws at the "true" top-left of the visible screen area.
-        const offX = -(W - this.scale.width) / 2;
-        const offY = -(H - this.scale.height) / 2;
-        const worldLeft = camX + offX - 400;
-        const worldRight = camX + offX + W + 400;
-        const worldTop = camY + offY - 300;
-        const worldBottom = camY + offY + H + 1800;
+        const view = this.getCameraViewBounds();
+        const camX = view.camX;
+        const camY = view.camY;
+        const W = view.width;
+        const H = view.height;
+        const offX = view.offX;
+        const offY = view.offY;
+        const viewLeft = view.left;
+        const viewRight = view.right;
+        const viewTop = view.top;
+        const viewBottom = view.bottom;
+        const worldLeft = viewLeft - 400;
+        const worldRight = viewRight + 400;
+        const worldTop = viewTop - 300;
+        const worldBottom = viewBottom + 1800;
         // Horizon sits at 65% down the screen
         const horizonY = H * 0.65;
 
@@ -2145,17 +2234,7 @@ export default class Game extends Phaser.Scene {
         // --- Ground fill below road: follows terrain shape, fills downward ---
         const groundDepth = 1500; // Increased depth to securely hide everything below road like the black void in screenshot
         this.graphics.fillStyle(makeBgColor(bc, 0.11, 1.0, 1.0, 1.0), 1); // bgCurrentColor ile eşleşsin
-        const visibleTerrain = this.terrainGroup.filter(terrain =>
-            terrain.isLine &&
-            terrain.p1 &&
-            terrain.p2 &&
-            terrain.p2.x >= worldLeft &&
-            terrain.p1.x <= worldRight &&
-            terrain.p1.y <= worldBottom &&
-            terrain.p2.y <= worldBottom &&
-            terrain.p1.y >= worldTop - 800 &&
-            terrain.p2.y >= worldTop - 800
-        );
+        const visibleTerrain = this.collectVisibleTerrain(worldLeft, worldRight, worldTop - 800, worldBottom);
 
         visibleTerrain.forEach(terrain => {
             if (!terrain.isLine || !terrain.p1 || !terrain.p2) return;
@@ -2218,20 +2297,27 @@ export default class Game extends Phaser.Scene {
         const rockCullRight = worldRight + 640;
 
         // Keep a wider rolling buffer ahead of the camera so foreground crystals never pop in late at high speed.
-        this.rockPatterns.sort((a, b) => a.xOffset - b.xOffset);
-        const leftMost = this.rockPatterns[0];
-        const rightMost = this.rockPatterns[this.rockPatterns.length - 1];
-        if (leftMost.xOffset + chunkW < rockCamX - chunkW * 0.35) {
+        let leftMost = this.rockPatterns[0];
+        let rightMost = this.rockPatterns[0];
+        for (let i = 1; i < this.rockPatterns.length; i++) {
+            const pattern = this.rockPatterns[i];
+            if (pattern.xOffset < leftMost.xOffset) leftMost = pattern;
+            if (pattern.xOffset > rightMost.xOffset) rightMost = pattern;
+        }
+        if (leftMost && rightMost && leftMost.xOffset + chunkW < rockCamX - chunkW * 0.35) {
             leftMost.xOffset = rightMost.xOffset + chunkW;
-            this.rockPatterns.sort((a, b) => a.xOffset - b.xOffset);
+            leftMost = this.rockPatterns[0];
+            rightMost = this.rockPatterns[0];
+            for (let i = 1; i < this.rockPatterns.length; i++) {
+                const pattern = this.rockPatterns[i];
+                if (pattern.xOffset < leftMost.xOffset) leftMost = pattern;
+                if (pattern.xOffset > rightMost.xOffset) rightMost = pattern;
+            }
         }
 
         // Backward camera safety.
-        const newLeftMost = this.rockPatterns[0];
-        const newRightMost = this.rockPatterns[this.rockPatterns.length - 1];
-        if (newRightMost.xOffset > rockCamX + W + chunkW * 0.5) {
-            newRightMost.xOffset = newLeftMost.xOffset - chunkW;
-            this.rockPatterns.sort((a, b) => a.xOffset - b.xOffset);
+        if (leftMost && rightMost && rightMost.xOffset > rockCamX + W + chunkW * 0.5) {
+            rightMost.xOffset = leftMost.xOffset - chunkW;
         }
 
         this.rockPatterns.forEach(pattern => {
@@ -2306,6 +2392,7 @@ export default class Game extends Phaser.Scene {
 
             const gx = gem.position.x;
             const gy = gem.position.y;
+            if (gx < viewLeft - 80 || gx > viewRight + 80 || gy < viewTop - 80 || gy > viewBottom + 80) return;
             const s = 15; // half-size of diamond (larger, more visible)
 
             // Filled diamond shape
@@ -2659,11 +2746,17 @@ export default class Game extends Phaser.Scene {
             }
 
             const currentScore = this.flipCount + this.collectedGems + this.distanceScore + Math.floor(this.speedBonusScore);
-            this.scoreText.setText(`${currentScore}`);
+            if (currentScore !== this.displayedScore) {
+                this.displayedScore = currentScore;
+                this.scoreText.setText(`${currentScore}`);
+            }
 
             // Feature 9: distance counter
             const distM = Math.floor(Math.max(0, this.kinX - 200) / 10);
-            this.distanceText.setText(`${distM}m`);
+            if (distM !== this.displayedDistance) {
+                this.displayedDistance = distM;
+                this.distanceText.setText(`${distM}m`);
+            }
 
             // Speed label — arc merkezinde ekran-uzayı
             const isMobileU = this.scale.width <= 768;
@@ -2671,8 +2764,15 @@ export default class Game extends Phaser.Scene {
             const arcCX = this.scale.width / 2;
             const arcCY = this.scale.height - rU - (isMobileU ? 20 : 30);
             const speedKmh = Math.round(this.kinVelX * 10);
-            this.speedLabel.setPosition(arcCX, arcCY);
-            this.speedLabel.setText(`${speedKmh}`);
+            if (this.hudLayoutWidth !== this.scale.width || this.hudLayoutHeight !== this.scale.height) {
+                this.hudLayoutWidth = this.scale.width;
+                this.hudLayoutHeight = this.scale.height;
+                this.speedLabel.setPosition(arcCX, arcCY);
+            }
+            if (speedKmh !== this.displayedSpeedKmh) {
+                this.displayedSpeedKmh = speedKmh;
+                this.speedLabel.setText(`${speedKmh}`);
+            }
 
             // Feature 7: speedometer
             this.drawSpeedometer();
@@ -2890,12 +2990,18 @@ export default class Game extends Phaser.Scene {
     private drawBoostItems() {
         const t = this.time.now;
         const g = this.graphics;
+        const view = this.getCameraViewBounds();
+        const left = view.left - 100;
+        const right = view.right + 100;
+        const top = view.top - 100;
+        const bottom = view.bottom + 100;
 
         for (const boost of this.boostGroup) {
             if (boost.isCollected) continue;
 
             const bx = boost.position.x;
             const by = boost.position.y;
+            if (bx < left || bx > right || by < top || by > bottom) continue;
 
             const pulse = 0.5 + 0.5 * Math.sin(t * 0.005);
 
